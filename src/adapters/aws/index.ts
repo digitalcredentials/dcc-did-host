@@ -2,6 +2,13 @@ export { CloudFrontCache } from './cloudfront-cache.js'
 export type { CloudFrontCacheOptions } from './cloudfront-cache.js'
 export { DynamoDbKeyRecord } from './dynamodb-key-record.js'
 export type { DynamoDbKeyRecordOptions } from './dynamodb-key-record.js'
+export {
+  DUE_ROW,
+  DynamoDbDueTimes,
+  DynamoDbLease,
+  LEASE_ROW
+} from './dynamodb-run-state.js'
+export type { DynamoDbRunStateOptions } from './dynamodb-run-state.js'
 export { KEY_TAGS, KmsKeys } from './kms-keys.js'
 export type { KmsKeysOptions } from './kms-keys.js'
 export { S3PublishedFiles } from './s3-published-files.js'
