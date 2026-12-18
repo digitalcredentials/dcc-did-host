@@ -10,6 +10,7 @@ import {
   type KMSClient,
   type Tag
 } from '@aws-sdk/client-kms'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { UnknownKeyError } from '../../core/errors.js'
 import type {
   CreatedKey,
@@ -52,6 +53,14 @@ export interface KmsKeysOptions {
   deletionWindowDays?: number
 }
 
+/**
+ * KMS is eventually consistent: a key it has just made can be reported as
+ * not found for a moment. Calls on a key this instance made within
+ * `NEW_KEY_WINDOW_MS` are retried after these waits.
+ */
+const NEW_KEY_RETRY_DELAYS_MS = [50, 100, 200, 400, 800] as const
+const NEW_KEY_WINDOW_MS = 60_000
+
 /** DER SubjectPublicKeyInfo of an Ed25519 key, up to the 32 key bytes. */
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex')
 
@@ -73,6 +82,8 @@ export class KmsKeys implements KeysPort {
   readonly #writerRoleArn: string
   readonly #signerRoles: Readonly<Record<string, string>>
   readonly #deletionWindowDays: number
+  /** Keys this instance made, by ref, with when it made them. */
+  readonly #made = new Map<string, number>()
 
   constructor(options: KmsKeysOptions) {
     if (!/^alias\/[A-Za-z0-9/_-]*\/$/.test(options.aliasPrefix)) {
@@ -125,24 +136,29 @@ export class KmsKeys implements KeysPort {
     )
     const ref = KeyMetadata?.Arn
     if (ref === undefined) throw new Error('KMS CreateKey returned no key ARN')
+    this.#remember(ref)
     return { ref, publicKey: await this.getPublicKey(ref) }
   }
 
   async tagKey(ref: string, did: string): Promise<void> {
     if (did.length === 0) throw new Error('Cannot tag a key with an empty DID')
     await this.#call(ref, () =>
-      this.#client.send(
-        new TagResourceCommand({
-          KeyId: ref,
-          Tags: [{ TagKey: KEY_TAGS.did, TagValue: did }]
-        })
+      this.#untilVisible(ref, () =>
+        this.#client.send(
+          new TagResourceCommand({
+            KeyId: ref,
+            Tags: [{ TagKey: KEY_TAGS.did, TagValue: did }]
+          })
+        )
       )
     )
   }
 
   async getPublicKey(ref: string): Promise<Uint8Array> {
     const { PublicKey, KeySpec } = await this.#call(ref, () =>
-      this.#client.send(new GetPublicKeyCommand({ KeyId: ref }))
+      this.#untilVisible(ref, () =>
+        this.#client.send(new GetPublicKeyCommand({ KeyId: ref }))
+      )
     )
     if (KeySpec !== 'ECC_NIST_EDWARDS25519' || PublicKey === undefined) {
       throw new UnknownKeyError(ref, `not an Ed25519 key (${KeySpec})`)
@@ -262,6 +278,38 @@ export class KmsKeys implements KeysPort {
       )
     }
     return `${this.#aliasPrefix}${alias}`
+  }
+
+  #remember(ref: string): void {
+    const now = Date.now()
+    for (const [made, at] of this.#made) {
+      if (now - at > NEW_KEY_WINDOW_MS) this.#made.delete(made)
+    }
+    this.#made.set(ref, now)
+  }
+
+  /**
+   * Run a call on `ref`, retrying while KMS says a key this instance has
+   * just made is not found. Any other key, or any other error, is not
+   * retried.
+   */
+  async #untilVisible<T>(ref: string, send: () => Promise<T>): Promise<T> {
+    for (const delay of NEW_KEY_RETRY_DELAYS_MS) {
+      try {
+        return await send()
+      } catch (error) {
+        const made = this.#made.get(ref)
+        if (
+          errorName(error) !== 'NotFoundException' ||
+          made === undefined ||
+          Date.now() - made > NEW_KEY_WINDOW_MS
+        ) {
+          throw error
+        }
+      }
+      await sleep(delay)
+    }
+    return send()
   }
 
   /** Run a KMS call on `ref`, reporting a key KMS does not have as unknown. */

@@ -6,9 +6,11 @@ import { DynamoDBClient, PutItemCommand } from '@aws-sdk/client-dynamodb'
 import {
   CreateAliasCommand,
   CreateKeyCommand,
+  GetPublicKeyCommand,
   KMSClient,
   ScheduleKeyDeletionCommand,
   SignCommand,
+  TagResourceCommand,
   UpdateAliasCommand
 } from '@aws-sdk/client-kms'
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
@@ -20,6 +22,7 @@ import {
   KmsKeys,
   S3PublishedFiles
 } from '../../../src/adapters/aws/index.js'
+import { UnknownKeyError } from '../../../src/core/errors.js'
 import type { KeyRecordEntry } from '../../../src/core/ports.js'
 import { Reconciler } from '../../../src/core/reconcile.js'
 import { parseLog, resolveLog } from '../../../src/core/webvh.js'
@@ -400,6 +403,31 @@ describe('KmsKeys calls', () => {
     ]) {
       expect(() => new KmsKeys({ ...good, ...bad })).toThrow()
     }
+  })
+
+  it('waits for a key it has just made to become visible', async () => {
+    const keys = kmsKeys()
+    fake.notYetVisible.add('GetPublicKey')
+    const key = await keys.createKey({ role: 'update' })
+    expect(key.publicKey).toHaveLength(32)
+    expect(fake.mock.commandCalls(GetPublicKeyCommand)).toHaveLength(2)
+
+    fake.notYetVisible.add('TagResource')
+    await keys.tagKey(key.ref, 'did:webvh:QmSCID:id.localhost:u:qa')
+    expect(fake.mock.commandCalls(TagResourceCommand)).toHaveLength(2)
+    expect(fake.keys.get(key.ref)!.tags.get('dcc:did')).toBe(
+      'did:webvh:QmSCID:id.localhost:u:qa'
+    )
+  })
+
+  it('does not wait for a key it did not make', async () => {
+    const made = await kmsKeys().createKey({ role: 'update' })
+    const calls = fake.mock.commandCalls(GetPublicKeyCommand).length
+    fake.notYetVisible.add('GetPublicKey')
+    await expect(kmsKeys().getPublicKey(made.ref)).rejects.toBeInstanceOf(
+      UnknownKeyError
+    )
+    expect(fake.mock.commandCalls(GetPublicKeyCommand)).toHaveLength(calls + 1)
   })
 
   it('makes no signing key for a signer tag with no signer role', async () => {

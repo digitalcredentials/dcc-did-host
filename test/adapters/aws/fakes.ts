@@ -310,6 +310,20 @@ export function fakeKms() {
   const keys = new Map<string, FakeKey>()
   const aliases = new Map<string, string>()
   const mock = mockClient(KMSClient)
+  /**
+   * Calls that, for the next key asked about, answer not found once, as KMS
+   * may for a key it has only just made.
+   */
+  const notYetVisible = new Set<'GetPublicKey' | 'TagResource'>()
+
+  function visible(call: 'GetPublicKey' | 'TagResource', keyId: string) {
+    if (notYetVisible.delete(call)) {
+      throw new NotFoundException({
+        message: `Key '${keyId}' does not exist`,
+        $metadata
+      })
+    }
+  }
 
   /** A key by key ARN, key id, alias name or alias ARN. */
   function find(keyId: string): FakeKey {
@@ -400,6 +414,7 @@ export function fakeKms() {
   }))
 
   mock.on(GetPublicKeyCommand).callsFake(({ KeyId }: { KeyId: string }) => {
+    visible('GetPublicKey', KeyId)
     const key = usable(find(KeyId))
     return {
       KeyId: key.arn,
@@ -435,6 +450,7 @@ export function fakeKms() {
       KeyId: string
       Tags: { TagKey: string; TagValue: string }[]
     }
+    visible('TagResource', KeyId)
     const key = find(KeyId)
     for (const tag of Tags) key.tags.set(tag.TagKey, tag.TagValue)
     return {}
@@ -481,5 +497,5 @@ export function fakeKms() {
     return { KeyId: key.arn, KeyState: key.state }
   })
 
-  return { mock, keys, aliases }
+  return { mock, keys, aliases, notYetVisible }
 }
