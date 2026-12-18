@@ -19,7 +19,7 @@ writer Lambda are still to come.
 ## Layout
 
 - `src/core/` — the AWS-free core. `subjects.ts` validates the subjects file
-  and exports its JSON Schema; `ports.ts` declares the four ports (keys,
+  and derives its JSON Schema; `ports.ts` declares the four ports (keys,
   published files, cache, key record). Lint refuses AWS or adapter imports
   here.
 - `src/adapters/local/` — local adapters: published files in a directory
@@ -60,9 +60,15 @@ writer Lambda are still to come.
 
 Unknown fields and duplicate names fail validation. New fields (a later
 optional `domain`, for instance) are added as optional, so existing files stay
-valid. `npm run build` writes the schema as JSON Schema to
-`dist/subjects.schema.json`; JSON Schema cannot say that names are unique, so
-`parseSubjectsFile` checks that too.
+valid.
+
+The schema is also committed as JSON Schema in
+[`subjects.schema.json`](subjects.schema.json), so other repositories can
+check a subjects file against it at a pinned commit. It is generated from the
+validator in `src/core/subjects.ts`: after changing the validator, run
+`npm run schema` and commit the result; a test fails while the two differ.
+JSON Schema cannot say that names are unique, so `parseSubjectsFile` checks
+that too.
 
 ## Development
 

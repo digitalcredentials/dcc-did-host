@@ -8,11 +8,12 @@
     "node": ">=24.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node scripts/write-subjects-schema.js",
+    "build": "tsc -p tsconfig.build.json",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "schema": "npm run build && node scripts/write-subjects-schema.js"
   },
   "author": {
     "name": "Digital Credentials Consortium",

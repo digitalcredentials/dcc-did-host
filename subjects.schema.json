@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "subjects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$",
+            "description": "One lowercase path segment; the DID is hosted at /u/<name>/. Never reused."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "tenant",
+              "registry"
+            ],
+            "description": "What the subject is."
+          },
+          "rotate": {
+            "type": "string",
+            "enum": [
+              "scheduled",
+              "on-demand"
+            ],
+            "description": "scheduled: signing keys rotate on the timer; on-demand: only when asked."
+          },
+          "signerTag": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$",
+            "description": "Names the signer role that may use the signing key: per tenant, or per registry chain such as registry-members."
+          },
+          "compromised": {
+            "description": "Ids of keys marked compromised: verification-method ids of signing keys, or update keys as they appear in the log.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "retired": {
+            "description": "The subject is retired: its signing key is deleted, its log kept and still served.",
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "rotate",
+          "signerTag"
+        ],
+        "additionalProperties": false,
+        "description": "One DID this service holds."
+      },
+      "description": "Every subject. Names must be unique."
+    }
+  },
+  "required": [
+    "subjects"
+  ],
+  "additionalProperties": false,
+  "title": "dcc-did-host subjects file",
+  "description": "The DIDs dcc-did-host holds and the state each should be in. Subject names must be unique; JSON Schema cannot say so, so check it with parseSubjectsFile."
+}

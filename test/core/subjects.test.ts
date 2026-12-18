@@ -70,6 +70,14 @@ describe('parseSubjectsFile', () => {
 })
 
 describe('subjectsFileJsonSchema', () => {
+  it('matches the committed subjects.schema.json (run `npm run schema`)', () => {
+    const committed = readFileSync(
+      new URL('../../subjects.schema.json', import.meta.url),
+      'utf8'
+    )
+    expect(JSON.parse(committed)).toEqual(subjectsFileJsonSchema)
+  })
+
   const subject = (
     subjectsFileJsonSchema as unknown as {
       properties: { subjects: { items: Record<string, unknown> } }
