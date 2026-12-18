@@ -8,14 +8,15 @@
     "node": ">=24.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && npm run build:lambda",
     "reconcile": "tsc -p tsconfig.build.json && node dist/cli/main.js",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:aws": "DCC_DID_HOST_AWS_TEST=1 vitest run test/adapters/aws/aws-real.test.ts",
     "format": "prettier --write .",
-    "schema": "npm run build && node scripts/write-subjects-schema.js"
+    "schema": "tsc -p tsconfig.build.json && node scripts/write-subjects-schema.js",
+    "build:lambda": "node scripts/build-lambda.mjs"
   },
   "author": {
     "name": "Digital Credentials Consortium",
@@ -31,14 +32,17 @@
     "@aws-sdk/client-dynamodb": "^3.1193.0",
     "@aws-sdk/client-kms": "^3.1193.0",
     "@aws-sdk/client-s3": "^3.1193.0",
+    "@aws-sdk/client-ssm": "^3.1193.0",
     "@aws-sdk/util-dynamodb": "^3.996.11",
     "@interop/did-method-webvh": "^5.24.0",
+    "hono": "^5.0.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^24.19.5",
     "aws-sdk-client-mock": "^4.1.0",
+    "esbuild": "^0.28.2",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-import-x": "^4.20.3",
