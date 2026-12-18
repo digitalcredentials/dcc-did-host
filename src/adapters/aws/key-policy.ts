@@ -50,14 +50,17 @@ export const ACCOUNT_ACTIONS = [
 ] as const
 
 /**
- * What the writer may do to any key it made: read it and schedule its
- * deletion. It may not change a key's policy: a writer that could would
- * be one step from signing with a signing key. Changing a policy is the
- * account's, through IAM.
+ * What the writer may do to any key it made: read it, schedule its
+ * deletion, and change its policy. The writer never changes a policy, but
+ * KMS makes a key with a policy only if that policy lets the caller change
+ * it later (the lockout check), and the writer may not bypass that check.
+ * A writer that changed a signing key's policy could add itself as a
+ * signer, so every `PutKeyPolicy` on these keys is alarmed on.
  */
 export const WRITER_ACTIONS = [
   'kms:DescribeKey',
   'kms:GetPublicKey',
+  'kms:PutKeyPolicy',
   'kms:ScheduleKeyDeletion'
 ] as const
 

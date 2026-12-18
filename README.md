@@ -39,9 +39,10 @@ rotation are still to come.
     `ScheduleKeyDeletion`, never disable. Each key is made with its key
     policy (`key-policy.ts`), naming principals, never tags: the account
     administers the key through IAM, its policy included, but never signs,
-    grants or moves an alias; the writer's role (`writerRoleArn`) reads it
-    and schedules its deletion but cannot change its policy, signs only
-    with update keys and points only signing keys' aliases; the one role the
+    grants or moves an alias; the writer's role (`writerRoleArn`) reads it,
+    schedules its deletion and may change its policy (KMS's lockout check
+    asks for that; the writer never does), signs only with update keys and
+    points only signing keys' aliases; the one role the
     subject's signer tag maps to (`signerRoles`) signs with its signing
     keys. A signer tag with no role makes no key.
   - `S3PublishedFiles`: one object per published path, version = ETag,

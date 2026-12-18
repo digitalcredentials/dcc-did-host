@@ -512,6 +512,7 @@ describe('KMS key policies', () => {
           Action: [
             'kms:DescribeKey',
             'kms:GetPublicKey',
+            'kms:PutKeyPolicy',
             'kms:ScheduleKeyDeletion',
             'kms:Sign'
           ],
@@ -535,6 +536,7 @@ describe('KMS key policies', () => {
           Action: [
             'kms:DescribeKey',
             'kms:GetPublicKey',
+            'kms:PutKeyPolicy',
             'kms:ScheduleKeyDeletion',
             'kms:CreateAlias',
             'kms:UpdateAlias',
@@ -553,7 +555,7 @@ describe('KMS key policies', () => {
     })
   })
 
-  it('lets only the account change a key policy', () => {
+  it('lets the account and the writer change a key policy, and no signer', () => {
     for (const request of [
       { role: 'update' as const, writerRoleArn: WRITER },
       {
@@ -568,7 +570,7 @@ describe('KMS key policies', () => {
             statement.Action.includes('kms:PutKeyPolicy')
           )
           .map((statement) => statement.Principal.AWS)
-      ).toEqual(['arn:aws:iam::111122223333:root'])
+      ).toEqual(['arn:aws:iam::111122223333:root', WRITER])
     }
   })
 
