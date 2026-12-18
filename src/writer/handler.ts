@@ -154,7 +154,8 @@ export function createHandler(deps: WriterDeps) {
               requestId: request.requestId,
               remainingMs: request.remainingMs
             }),
-          respond: deps.respond
+          respond: deps.respond,
+          sleep: deps.sleep
         },
         event,
         {

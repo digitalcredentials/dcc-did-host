@@ -195,36 +195,13 @@ export function fakeDynamoDb() {
     return {}
   })
 
-  mock.on(DeleteItemCommand).callsFake((input) => {
-    const {
-      Key,
-      ConditionExpression,
-      ExpressionAttributeNames,
-      ExpressionAttributeValues
-    } = input as {
-      Key: Item
-      ConditionExpression?: string
-      ExpressionAttributeNames?: Record<string, string>
-      ExpressionAttributeValues?: Item
-    }
-    const pk = Key.pk!.S!
-    const old = items.get(pk)
-    if (
-      ConditionExpression !== undefined &&
-      !holds(
-        ConditionExpression,
-        old,
-        ExpressionAttributeNames,
-        ExpressionAttributeValues
-      )
-    ) {
-      throw new ConditionalCheckFailedException({
-        message: 'The conditional request failed',
-        $metadata
-      })
-    }
-    items.delete(pk)
-    return {}
+  // The writer's role may not delete from the table (the platform template
+  // grants GetItem, PutItem and Scan on it), so a DeleteItem fails any test.
+  mock.on(DeleteItemCommand).callsFake(() => {
+    throw Object.assign(
+      new Error('User is not authorized to perform: dynamodb:DeleteItem'),
+      { name: 'AccessDeniedException', $metadata: { httpStatusCode: 400 } }
+    )
   })
 
   mock.on(ScanCommand).callsFake((input) => {

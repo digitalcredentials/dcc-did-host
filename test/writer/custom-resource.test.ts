@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { ReconcileError } from '../../src/core/reconcile.js'
+import {
+  putResponse,
+  RESPOND_RETRY_MS
+} from '../../src/writer/custom-resource.js'
 import { LEASE_GRACE_MS, LEASE_POLL_MS } from '../../src/writer/run.js'
 import { SubjectsFileRefusedError } from '../../src/writer/subjects-file.js'
 import {
@@ -177,11 +181,65 @@ describe('the custom resource', () => {
     expect(sentResponse(s).Data).toEqual({ subjects: '1' })
   })
 
-  it('throws if CloudFormation cannot be told', async () => {
+  it('answers FAILED when reconcile runs past the time the function has', async () => {
+    const s = setup({ reconcile: () => new Promise(() => undefined) })
+    await s.handler(customResourceEvent('Update'), context(5_060))
+    const response = sentResponse(s)
+    expect(response.Status).toBe('FAILED')
+    expect(response.Reason).toContain('RunTimedOutError')
+    expect(s.events()).toContain('CUSTOM_RESOURCE_FAILED')
+  })
+
+  it('does not answer FAILED for a run that finishes in time', async () => {
     const s = setup()
-    s.respond.mockRejectedValue(new Error('no route'))
-    await expect(
-      s.handler(customResourceEvent('Create'), context())
-    ).rejects.toThrow('no route')
+    await s.handler(customResourceEvent('Update'), context(5_060))
+    expect(sentResponse(s).Status).toBe('SUCCESS')
+  })
+
+  describe('when CloudFormation cannot be told', () => {
+    it('tries once more after a wait, for Delete too', async () => {
+      for (const type of ['Create', 'Delete'] as const) {
+        const s = setup()
+        s.respond
+          .mockRejectedValueOnce(new Error('connection reset'))
+          .mockResolvedValue(undefined)
+        await s.handler(customResourceEvent(type), context())
+        expect(s.respond).toHaveBeenCalledTimes(2)
+        expect(s.sleep).toHaveBeenCalledWith(RESPOND_RETRY_MS)
+        expect(s.events()).toContain('CUSTOM_RESOURCE_RESPONSE_FAILED')
+      }
+    })
+
+    it('then logs the error without the URL and throws', async () => {
+      const event = customResourceEvent('Create')
+      const s = setup()
+      s.respond.mockRejectedValue(
+        new Error(`socket hang up at ${event.ResponseURL}?X-Amz-Signature=sig`)
+      )
+      const failure = await s.handler(event, context()).then(
+        () => undefined,
+        (error: Error) => error
+      )
+      expect(failure?.message).toMatch(/could not be answered/)
+      expect(s.respond).toHaveBeenCalledTimes(2)
+      const logged = JSON.stringify(s.lines()) + failure?.message
+      expect(logged).not.toContain('X-Amz-Signature')
+      expect(logged).not.toContain('cloudformation-custom-resource-response')
+      expect(
+        s.lines().filter((l) => l.event === 'CUSTOM_RESOURCE_RESPONSE_FAILED')
+      ).toHaveLength(2)
+    })
+  })
+
+  describe('the response URL', () => {
+    it.each([
+      ['http://bucket.s3.amazonaws.com/x', /https/],
+      ['https://evil.example.org/x', /amazonaws\.com/],
+      ['https://amazonaws.com.evil.example/x', /amazonaws\.com/],
+      ['https://notamazonaws.com/x', /amazonaws\.com/],
+      ['not a url', /not a URL/]
+    ])('is refused when it is %s', async (url, reason) => {
+      await expect(putResponse(url, '{}')).rejects.toThrow(reason)
+    })
   })
 })

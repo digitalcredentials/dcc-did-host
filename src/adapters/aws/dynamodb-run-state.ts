@@ -1,5 +1,4 @@
 import {
-  DeleteItemCommand,
   GetItemCommand,
   PutItemCommand,
   type DynamoDBClient
@@ -24,7 +23,7 @@ export const DUE_ROW = 'state#due-since'
 
 /**
  * The reconcile lease: one item, written only if there is none or the
- * stored lease has expired, deleted only by its owner. Times are epoch
+ * stored lease has expired, and expired only by its owner. Times are epoch
  * milliseconds.
  */
 export class DynamoDbLease implements LeasePort {
@@ -63,12 +62,20 @@ export class DynamoDbLease implements LeasePort {
     }
   }
 
+  /**
+   * The writer's role may not delete from the table, so releasing writes
+   * the lease again, as expired, if `owner` still holds it.
+   */
   async release(owner: string): Promise<void> {
     try {
       await this.#client.send(
-        new DeleteItemCommand({
+        new PutItemCommand({
           TableName: this.#tableName,
-          Key: { pk: { S: LEASE_ROW } },
+          Item: {
+            pk: { S: LEASE_ROW },
+            owner: { S: owner },
+            expiresAt: { N: '0' }
+          },
           ConditionExpression: '#owner = :owner',
           ExpressionAttributeNames: { '#owner': 'owner' },
           ExpressionAttributeValues: { ':owner': { S: owner } }

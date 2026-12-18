@@ -150,7 +150,10 @@ event, told apart by their shape:
   Update it runs `reconcile` against the subjects file in the build, named by
   the properties `SubjectsFile` (a path inside the build, such as
   `dcc-platform/subjects.json`) and `SubjectsSha256`, and answers SUCCESS, or
-  FAILED with the reason, so a failed reconcile fails the deploy. The file is
+  FAILED with the reason, so a failed reconcile fails the deploy; a reconcile
+  still running 5 seconds before Lambda would stop it is answered FAILED too.
+  A response that cannot be sent is tried once more, then logged (without its
+  URL) and thrown. The response URL must be https on `amazonaws.com`. The file is
   refused unless its SHA-256 is the one named. On Delete it does nothing and
   answers SUCCESS.
 - **The hourly schedule**, whose event is
@@ -161,7 +164,7 @@ Before any work a run refuses a subjects file with a signer tag that
 `SIGNER_ROLES` maps to no role. Then it takes the **lease**, so only one
 reconcile works at a time: a conditional item in the key record's table
 (`pk` `lease#reconcile`, which is no DID and has no `type: key-record`),
-which expires when the invocation would have timed out. If the lease is held,
+which expires when the invocation would have timed out (the writer's role may not delete from the table, so a run releases it by writing it again as expired). If the lease is held,
 the schedule exits cleanly and does nothing; a deploy waits for it, and fails
 if it is still held when there is too little time left to run, so a deploy
 never reports success for a reconcile that did not happen.

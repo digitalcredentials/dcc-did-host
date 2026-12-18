@@ -1,4 +1,4 @@
-import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
+import { DeleteItemCommand, DynamoDBClient } from '@aws-sdk/client-dynamodb'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   DUE_ROW,
@@ -38,18 +38,31 @@ describe('DynamoDbLease (mocked DynamoDB)', () => {
     expect(fake.items.get(LEASE_ROW)?.owner?.S).toBe('b')
   })
 
-  it('is released by its owner, and only by its owner', async () => {
+  it('is released by its owner, and only by its owner, without a delete', async () => {
     await lease().tryAcquire('a', T0, after(300))
     await lease().release('b')
-    expect(fake.items.has(LEASE_ROW)).toBe(true)
+    expect(await lease().tryAcquire('c', after(1), after(301))).toBe(false)
     await lease().release('a')
-    expect(fake.items.has(LEASE_ROW)).toBe(false)
+    // Expired, not deleted: the writer's role may not delete from the table.
+    expect(fake.items.get(LEASE_ROW)?.expiresAt?.N).toBe('0')
+    expect(fake.mock.commandCalls(DeleteItemCommand)).toHaveLength(0)
     expect(await lease().tryAcquire('b', after(1), after(301))).toBe(true)
   })
 
   it('releasing a lease that is gone changes nothing and does not throw', async () => {
     await lease().release('a')
     expect(fake.items.size).toBe(0)
+  })
+
+  it('fails a test that deletes: the fake table refuses DeleteItem', async () => {
+    await expect(
+      new DynamoDBClient({}).send(
+        new DeleteItemCommand({
+          TableName: TABLE,
+          Key: { pk: { S: LEASE_ROW } }
+        })
+      )
+    ).rejects.toMatchObject({ name: 'AccessDeniedException' })
   })
 
   it('is not a key record entry, and does not disturb them', async () => {
