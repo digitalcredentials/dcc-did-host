@@ -13,6 +13,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:aws": "DCC_DID_HOST_AWS_TEST=1 vitest run test/adapters/aws/aws-real.test.ts",
     "format": "prettier --write .",
     "schema": "npm run build && node scripts/write-subjects-schema.js"
   },
@@ -26,12 +27,18 @@
     "url": "https://github.com/digitalcredentials/dcc-did-host"
   },
   "dependencies": {
+    "@aws-sdk/client-cloudfront": "^3.1193.0",
+    "@aws-sdk/client-dynamodb": "^3.1193.0",
+    "@aws-sdk/client-kms": "^3.1193.0",
+    "@aws-sdk/client-s3": "^3.1193.0",
+    "@aws-sdk/util-dynamodb": "^3.996.11",
     "@interop/did-method-webvh": "^5.24.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^24.19.5",
+    "aws-sdk-client-mock": "^4.1.0",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-import-x": "^4.20.3",
