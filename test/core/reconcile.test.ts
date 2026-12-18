@@ -15,7 +15,6 @@ import type {
   PublishedFilesPort
 } from '../../src/core/ports.js'
 import {
-  DOCUMENT_CONTENT_TYPE,
   LOG_CONTENT_TYPE,
   ReconcileError,
   Reconciler,
@@ -211,8 +210,8 @@ describe('Reconciler', () => {
       ['u/qa/did.jsonl', 'u/qa/did.json'],
       ['u/test/did.jsonl', 'u/test/did.json']
     ])
-    expect(typed.types.get('u/qa/did.jsonl')).toBe(LOG_CONTENT_TYPE)
-    expect(typed.types.get('u/qa/did.json')).toBe(DOCUMENT_CONTENT_TYPE)
+    expect(typed.types.get('u/qa/did.jsonl')).toBe('text/jsonl')
+    expect(typed.types.get('u/qa/did.json')).toBe('application/did+json')
   })
 
   it('writes the ttl it is given', async () => {

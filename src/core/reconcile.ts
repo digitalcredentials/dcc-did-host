@@ -26,8 +26,8 @@ export const DEFAULT_TTL_SECONDS = 300
 
 /** Media type of a published `did.jsonl` (the did:webvh specification's SHOULD). */
 export const LOG_CONTENT_TYPE = 'text/jsonl'
-/** Media type of a published `did.json` (the did:web specification's). */
-export const DOCUMENT_CONTENT_TYPE = 'application/json'
+/** Media type of a published `did.json`, a DID document in JSON. */
+export const DOCUMENT_CONTENT_TYPE = 'application/did+json'
 
 export interface ReconcilerOptions {
   /** The host DIDs are minted under, such as `id.staging.dccommons.org`. */
