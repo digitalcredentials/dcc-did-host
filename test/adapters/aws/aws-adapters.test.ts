@@ -266,6 +266,41 @@ describe('KmsKeys calls', () => {
     expect(update.ref).toMatch(/^arn:aws:kms:/)
   })
 
+  it('states key spec, usage and origin, as the writer role requires', async () => {
+    const keys = kmsKeys()
+    await keys.createKey({ role: 'update' })
+    await keys.createKey({ role: 'signing', signerTag: 'qa' })
+    for (const call of fake.mock.commandCalls(CreateKeyCommand)) {
+      const input = call.args[0].input
+      expect(input.KeySpec).toBe('ECC_NIST_EDWARDS25519')
+      expect(input.KeyUsage).toBe('SIGN_VERIFY')
+      expect(input.Origin).toBe('AWS_KMS')
+      expect(input.BypassPolicyLockoutSafetyCheck).not.toBe(true)
+    }
+  })
+
+  it('has a fake that refuses what the writer role may not create', async () => {
+    const client = new KMSClient({})
+    const allowed = {
+      KeySpec: 'ECC_NIST_EDWARDS25519',
+      KeyUsage: 'SIGN_VERIFY',
+      Origin: 'AWS_KMS'
+    } as const
+    for (const input of [
+      { KeySpec: allowed.KeySpec, KeyUsage: allowed.KeyUsage },
+      { KeyUsage: allowed.KeyUsage, Origin: allowed.Origin },
+      { KeySpec: allowed.KeySpec, Origin: allowed.Origin },
+      { ...allowed, BypassPolicyLockoutSafetyCheck: true }
+    ]) {
+      await expect(
+        client.send(new CreateKeyCommand(input))
+      ).rejects.toMatchObject({ name: 'AccessDeniedException' })
+    }
+    expect(
+      (await client.send(new CreateKeyCommand(allowed))).KeyMetadata?.Arn
+    ).toMatch(/^arn:aws:kms:/)
+  })
+
   it('tags a key with its DID', async () => {
     const keys = kmsKeys()
     const key = await keys.createKey({ role: 'update' })

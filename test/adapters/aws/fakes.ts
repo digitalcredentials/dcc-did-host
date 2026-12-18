@@ -296,6 +296,13 @@ export interface FakeKey {
 
 const ACCOUNT_ARN = 'arn:aws:kms:us-east-1:111122223333'
 
+function accessDenied(action: string) {
+  return Object.assign(
+    new Error(`User is not authorized to perform: ${action}`),
+    { name: 'AccessDeniedException', $metadata: { httpStatusCode: 400 } }
+  )
+}
+
 /** One account and Region's keys and aliases. */
 export function fakeKms() {
   const keys = new Map<string, FakeKey>()
@@ -346,15 +353,27 @@ export function fakeKms() {
     const {
       KeySpec,
       KeyUsage,
+      Origin,
+      BypassPolicyLockoutSafetyCheck,
       Tags = []
     } = input as {
       KeySpec?: string
       KeyUsage?: string
+      Origin?: string
+      BypassPolicyLockoutSafetyCheck?: boolean
       Tags?: { TagKey: string; TagValue: string }[]
     }
-    if (KeySpec !== 'ECC_NIST_EDWARDS25519' || KeyUsage !== 'SIGN_VERIFY') {
-      throw new Error(
-        `The fake makes only Ed25519 signing keys, not ${KeySpec}`
+    // As the writer's IAM policy allows it: the key spec, usage and origin
+    // stated in the request, never left to KMS's defaults, and never
+    // bypassing the key-policy lockout check.
+    if (
+      KeySpec !== 'ECC_NIST_EDWARDS25519' ||
+      KeyUsage !== 'SIGN_VERIFY' ||
+      Origin !== 'AWS_KMS' ||
+      BypassPolicyLockoutSafetyCheck === true
+    ) {
+      throw accessDenied(
+        `kms:CreateKey with KeySpec ${KeySpec}, KeyUsage ${KeyUsage}, Origin ${Origin}, BypassPolicyLockoutSafetyCheck ${BypassPolicyLockoutSafetyCheck}`
       )
     }
     const { privateKey, publicKey } = generateKeyPairSync('ed25519')
