@@ -1,4 +1,4 @@
-import type { DIDLog } from '@interop/did-method-webvh'
+import { SCID_PLACEHOLDER, type DIDLog } from '@interop/did-method-webvh'
 import { assertHost, hostedLocation, type HostedLocation } from './dids.js'
 import type {
   CachePort,
@@ -45,10 +45,14 @@ export interface ReconcilerOptions {
  * What a run did for one subject:
  * - `minted`: a new DID, minted from start to finish;
  * - `resumed`: a mint an earlier run left unfinished, finished;
- * - `unchanged`: the DID exists and nothing was due;
+ * - `republished`: the DID exists, and its log or `did.json` was missing or
+ *   wrong at the read path and has been written again;
+ * - `unchanged`: the DID exists, its files are as they should be, and
+ *   nothing was due;
  * - `not-minted`: a retired subject with no DID yet, which gets none.
  */
-export type SubjectAction = 'minted' | 'resumed' | 'unchanged' | 'not-minted'
+export type SubjectAction =
+  'minted' | 'resumed' | 'republished' | 'unchanged' | 'not-minted'
 
 export interface SubjectOutcome {
   name: string
@@ -81,10 +85,15 @@ export class ReconcileError extends Error {
 
 /**
  * Brings the published logs and the key record to what the subjects file
- * wants. Today that is minting: every subject with no key-record entry gets
- * an update key, a first signing key, a did:webvh log and the did:web
- * document derived from it. A subject missing from the file is never
- * touched.
+ * wants. Today that is minting, and keeping what was minted published:
+ *
+ * - every subject with no key-record entry gets an update key, a first
+ *   signing key, a did:webvh log and the did:web document derived from it;
+ * - for every subject with a DID, the log and `did.json` at the read path
+ *   are checked on each run, and written again if missing or wrong.
+ *
+ * A subject missing from the file is never touched. A recorded DID on a
+ * host other than the configured one fails its subject, loudly.
  *
  * Every step is idempotent and resumable. The key record is written as soon
  * as the DID is known, marked `minting`, before anything is published; a run
@@ -150,11 +159,20 @@ export class Reconciler {
       const did = await this.#mint(subject, location, now)
       return this.#outcome(subject, location, 'minted', did)
     }
-    if (record.value.minting !== undefined) {
+    const entry = record.value
+    assertOnHost(entry.did, location, this.#options.host)
+    if (entry.minting !== undefined) {
       await this.#finishMint(record, location, undefined)
-      return this.#outcome(subject, location, 'resumed', record.value.did)
+      return this.#outcome(subject, location, 'resumed', entry.did)
     }
-    return this.#outcome(subject, location, 'unchanged', record.value.did)
+    const written = await this.#publish(entry, location, undefined)
+    if (written.length > 0) await this.#options.cache.invalidate(written)
+    return this.#outcome(
+      subject,
+      location,
+      written.length > 0 ? 'republished' : 'unchanged',
+      entry.did
+    )
   }
 
   async #mint(
@@ -168,13 +186,13 @@ export class Reconciler {
       role: 'signing',
       signerTag: subject.signerTag
     })
-    const versionTime = isoSeconds(now)
+    const created = isoSeconds(now)
     const genesis = await this.#genesis(
       subject.name,
       update.ref,
       update.publicKey,
       signing.publicKey,
-      versionTime
+      created
     )
     const entry: KeyRecordEntry = {
       did: genesis.did,
@@ -188,7 +206,8 @@ export class Reconciler {
           status: 'current'
         }
       ],
-      minting: { versionTime }
+      created,
+      minting: true
     }
     const version = await keyRecord.put(entry, null)
     await this.#finishMint({ value: entry, version }, location, genesis)
@@ -199,7 +218,9 @@ export class Reconciler {
    * Publish a minted DID and finish its record: tag its keys, put the log
    * and `did.json`, invalidate both, point the signing alias at the key and
    * clear `minting`. Each step may already have been done by a run that
-   * died; doing it again changes nothing.
+   * died; doing it again changes nothing. Both paths are invalidated even
+   * when nothing was written, since the run that wrote them may have died
+   * before invalidating.
    */
   async #finishMint(
     record: Versioned<KeyRecordEntry>,
@@ -208,43 +229,87 @@ export class Reconciler {
   ): Promise<void> {
     const { keys, cache, keyRecord } = this.#options
     const entry = record.value
-    const minting = entry.minting
-    if (minting === undefined) throw new Error('not minting')
     const update = currentKey(entry, 'update')
     const signing = currentKey(entry, 'signing')
 
     await keys.tagKey(update.ref, entry.did)
     await keys.tagKey(signing.ref, entry.did)
-
-    let log = await this.#publishedLog(location, entry.did)
-    if (log === undefined) {
-      const genesis =
-        built ??
-        (await this.#genesis(
-          entry.subject,
-          update.ref,
-          await keys.getPublicKey(update.ref),
-          await keys.getPublicKey(signing.ref),
-          minting.versionTime
-        ))
-      if (genesis.did !== entry.did) {
-        throw new Error(
-          `rebuilt first entry names ${genesis.did}, not ${entry.did}; has the host changed?`
-        )
-      }
-      log = genesis.log
-      await this.#put(location.logPath, serializeLog(log), LOG_CONTENT_TYPE)
-    }
-    await this.#put(
-      location.documentPath,
-      serializeDocument(await deriveDidWebDocument(log)),
-      DOCUMENT_CONTENT_TYPE
-    )
+    await this.#publish(entry, location, built)
     await cache.invalidate([location.logPath, location.documentPath])
     await keys.moveAlias(entry.subject, signing.ref)
 
     const { minting: _done, ...finished } = entry
     await keyRecord.put(finished, record.version)
+  }
+
+  /**
+   * Make the read path hold the DID's log and the `did.json` derived from
+   * it. A log that is missing, or is not a valid did:webvh log, is written
+   * again from the record (its first entry, built again with the same DID);
+   * a valid log of this DID is kept as it is, since the log is the source of
+   * truth. `did.json` is written whenever it differs from the derivation.
+   * Returns the paths written.
+   */
+  async #publish(
+    entry: KeyRecordEntry,
+    location: HostedLocation,
+    built: Genesis | undefined
+  ): Promise<string[]> {
+    const written: string[] = []
+    let log = await this.#publishedLog(location, entry.did)
+    if (log === undefined) {
+      log = (built ?? (await this.#rebuildGenesis(entry))).log
+      if (
+        await this.#put(location.logPath, serializeLog(log), LOG_CONTENT_TYPE)
+      ) {
+        written.push(location.logPath)
+      }
+    }
+    if (
+      await this.#put(
+        location.documentPath,
+        serializeDocument(await deriveDidWebDocument(log)),
+        DOCUMENT_CONTENT_TYPE
+      )
+    ) {
+      written.push(location.documentPath)
+    }
+    return written
+  }
+
+  /**
+   * The DID's first log entry, built again from the record: its keys and
+   * `created` time. Only a record that holds nothing beyond the first entry
+   * (one update key and one signing key, both current) can be rebuilt this
+   * way; anything more would publish an older state of the DID.
+   */
+  async #rebuildGenesis(entry: KeyRecordEntry): Promise<Genesis> {
+    const { keys } = this.#options
+    if (entry.created === undefined) {
+      throw new Error(
+        `${entry.did} has no published log, and its key record has no created time to build it again from`
+      )
+    }
+    const update = currentKey(entry, 'update')
+    const signing = currentKey(entry, 'signing')
+    if (entry.keys.length !== 2) {
+      throw new Error(
+        `${entry.did} has no published log, and its key record holds more than its first entry's keys, so it cannot be built again from the record`
+      )
+    }
+    const genesis = await this.#genesis(
+      entry.subject,
+      update.ref,
+      await keys.getPublicKey(update.ref),
+      await keys.getPublicKey(signing.ref),
+      entry.created
+    )
+    if (genesis.did !== entry.did) {
+      throw new Error(
+        `rebuilt first entry names ${genesis.did}, not ${entry.did}`
+      )
+    }
+    return genesis
   }
 
   async #genesis(
@@ -269,8 +334,9 @@ export class Reconciler {
   }
 
   /**
-   * The log already published for `did`, or `undefined` if none is. A log
-   * at the path for any other DID is an error: the path is taken.
+   * The valid log published for `did`, or `undefined` if the path holds no
+   * file, or nothing that resolves as a did:webvh log. A valid log of any
+   * other DID is an error: the path is taken.
    */
   async #publishedLog(
     location: HostedLocation,
@@ -278,25 +344,36 @@ export class Reconciler {
   ): Promise<DIDLog | undefined> {
     const published = await this.#options.files.get(location.logPath)
     if (published === undefined) return undefined
-    const log = parseLog(published.value)
-    const resolved = await resolveLog(log)
-    if (resolved.did !== did) {
+    let log: DIDLog
+    let resolvedDid: string
+    try {
+      log = parseLog(published.value)
+      resolvedDid = (await resolveLog(log)).did
+    } catch {
+      return undefined
+    }
+    if (resolvedDid !== did) {
       throw new Error(
-        `${location.logPath} already holds the log of ${resolved.did}, not ${did}`
+        `${location.logPath} already holds the log of ${resolvedDid}, not ${did}`
       )
     }
     return log
   }
 
-  /** Put `body` at `path` unless it is already there. */
-  async #put(path: string, body: string, contentType: string): Promise<void> {
+  /** Put `body` at `path` unless it is already there; true if written. */
+  async #put(
+    path: string,
+    body: string,
+    contentType: string
+  ): Promise<boolean> {
     const { files } = this.#options
     const current = await files.get(path)
-    if (current?.value === body) return
+    if (current?.value === body) return false
     await files.put(path, body, {
       expectedVersion: current?.version ?? null,
       contentType
     })
+    return true
   }
 
   #outcome(
@@ -310,6 +387,29 @@ export class Reconciler {
       action,
       ...(did !== undefined ? { did, didWeb: location.didWeb } : {})
     }
+  }
+}
+
+/**
+ * Throw unless `did` is this subject's did:webvh DID on the configured host,
+ * `did:webvh:<SCID>:<host>:u:<name>`. A DID minted under another host is
+ * never published under this one, nor paired with this host's did:web.
+ */
+function assertOnHost(
+  did: string,
+  location: HostedLocation,
+  host: string
+): void {
+  const [prefix = '', suffix = ''] =
+    location.didWebvhTemplate.split(SCID_PLACEHOLDER)
+  const scid =
+    did.startsWith(prefix) && did.endsWith(suffix)
+      ? did.slice(prefix.length, did.length - suffix.length)
+      : ''
+  if (scid === '' || scid.includes(':')) {
+    throw new Error(
+      `the key record's DID ${did} is not this subject's on host ${host}; has the host changed?`
+    )
   }
 }
 

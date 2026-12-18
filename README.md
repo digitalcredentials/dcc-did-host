@@ -97,6 +97,14 @@ by the next one; every step is safe to repeat. A subject missing from the
 file is never touched, and a name the key record already holds is never
 minted again. A retired subject that never had a DID gets none.
 
+For every subject that already has a DID, each run checks the read path: a
+log that is missing or not a valid did:webvh log is written again from the
+key record (the first entry, rebuilt with the same DID from the keys and the
+recorded `created` time), and a `did.json` that is missing or differs from
+the derivation is written again; only the paths written are invalidated. A
+DID in the key record that was minted under another host fails its subject:
+the host is not changed by changing configuration.
+
 ## Running it locally
 
 ```sh
@@ -114,8 +122,9 @@ npm run reconcile -- --subjects test/fixtures/subjects.json \
   `id.localhost:8787`.
 
 Each line of output names what happened to a subject (`minted`, `resumed`,
-`unchanged` or `not-minted`), its did:webvh DID and its did:web twin.
-Running the same command again changes nothing.
+`republished`, `unchanged` or `not-minted`), its did:webvh DID and its
+did:web twin. Running the same command again changes nothing; if `--out` is
+wiped and `--keys` kept, it publishes the same files again.
 
 ## Development
 

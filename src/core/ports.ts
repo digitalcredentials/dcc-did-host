@@ -135,12 +135,18 @@ export interface KeyRecordEntry {
   subject: string
   keys: KeyRecordKey[]
   /**
+   * For a DID whose log this service writes: the first log entry's
+   * `versionTime`. With the keys, it is all it takes to build that entry
+   * again with the same DID, so a mint that died, or a log lost from the
+   * read path, can be published again.
+   */
+  created?: string
+  /**
    * Present while the DID is being minted: its keys exist and the DID is
    * known, but the log may not be published yet. `reconcile` finishes the
-   * mint and removes it. `versionTime` is the first entry's, so the entry
-   * can be built again with the same DID.
+   * mint and removes it.
    */
-  minting?: { versionTime: string }
+  minting?: true
 }
 
 export interface KeyRecordPort {

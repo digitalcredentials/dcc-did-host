@@ -152,11 +152,12 @@ describe('Reconciler', () => {
       (e) => e.value.subject === name
     )
     expect(others).toEqual([])
-    const { did, keys: recordKeys, minting } = entry!.value
+    const { did, keys: recordKeys, minting, created } = entry!.value
     expect(minting).toBeUndefined()
     const log = parseLog((await files.get(`u/${name}/did.jsonl`))!.value)
     const resolved = await resolveLog(log)
     expect(resolved.did).toBe(did)
+    expect(created).toBe(log[0]!.versionTime)
     expect((await files.get(`u/${name}/did.json`))!.value).toBe(
       serializeDocument(await deriveDidWebDocument(log))
     )
@@ -298,8 +299,9 @@ describe('Reconciler', () => {
         })
       ).rejects.toBeInstanceOf(ReconcileError)
       const [pending] = await keyRecord.list()
-      expect(pending!.value.minting).toEqual({
-        versionTime: '2026-12-17T12:00:00Z'
+      expect(pending!.value).toMatchObject({
+        minting: true,
+        created: '2026-12-17T12:00:00Z'
       })
 
       const result = await reconciler({ subjects: [subject('qa')] }).reconcile({
@@ -389,11 +391,9 @@ describe('Reconciler', () => {
   })
 
   it('reports a failing subject and still reconciles the others', async () => {
-    await files.put('u/qa/did.jsonl', 'not a log\n', {
-      expectedVersion: null,
-      contentType: LOG_CONTENT_TYPE
+    const error = await reconciler(QA_AND_TEST, {
+      keys: crashOn(keys, 'createKey')
     })
-    const error = await reconciler(QA_AND_TEST)
       .reconcile({ now: NOW })
       .catch((e: unknown) => e)
     expect(error).toBeInstanceOf(ReconcileError)
@@ -404,6 +404,136 @@ describe('Reconciler', () => {
       { name: 'test', action: 'minted' }
     ])
     await expectMinted('test')
+  })
+
+  it('refuses a recorded DID minted under another host, and pairs it with nothing', async () => {
+    await reconciler({ subjects: [subject('qa')] }).reconcile({ now: NOW })
+    const before = await snapshot()
+    const invalidations = cache.invalidated.length
+    const error = await reconciler(
+      { subjects: [subject('qa')] },
+      {},
+      { host: 'id.example.org' }
+    )
+      .reconcile({ now: LATER })
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(ReconcileError)
+    const failed = error as ReconcileError
+    expect(failed.failures.map((f) => f.name)).toEqual(['qa'])
+    expect(failed.message).toMatch(
+      /did:webvh:[^:]+:id\.localhost:u:qa is not this subject's on host id\.example\.org; has the host changed\?/
+    )
+    expect(failed.result.subjects).toEqual([])
+    expect(await snapshot()).toEqual(before)
+    expect(cache.invalidated).toHaveLength(invalidations)
+  })
+
+  it('refuses a recorded DID on the right host under another name', async () => {
+    await reconciler({ subjects: [subject('qa')] }).reconcile({ now: NOW })
+    const [entry] = await keyRecord.list()
+    const moved = new MemoryKeyRecord()
+    await moved.put(
+      { ...entry!.value, did: entry!.value.did.replace(':u:qa', ':u:qa:x') },
+      null
+    )
+    await expect(
+      reconciler({ subjects: [subject('qa')] }, { keyRecord: moved }).reconcile(
+        { now: LATER }
+      )
+    ).rejects.toThrow(/has the host changed/)
+  })
+
+  describe('keeps what was minted published', () => {
+    async function minted() {
+      await reconciler(QA_AND_TEST).reconcile({ now: NOW })
+      return {
+        before: await snapshot(),
+        invalidations: cache.invalidated.length
+      }
+    }
+
+    it('writes both files again when the folder is wiped', async () => {
+      const { before, invalidations } = await minted()
+      await rm(join(dir, 'site'), { recursive: true })
+      const result = await reconciler(QA_AND_TEST).reconcile({ now: LATER })
+      expect(result.subjects.map((s) => s.action)).toEqual([
+        'republished',
+        'republished'
+      ])
+      expect(await snapshot()).toEqual(before)
+      expect(cache.invalidated.slice(invalidations)).toEqual([
+        ['u/qa/did.jsonl', 'u/qa/did.json'],
+        ['u/test/did.jsonl', 'u/test/did.json']
+      ])
+      await expectMinted('qa')
+
+      const again = await reconciler(QA_AND_TEST).reconcile({ now: LATER })
+      expect(again.subjects.map((s) => s.action)).toEqual([
+        'unchanged',
+        'unchanged'
+      ])
+    })
+
+    it('writes did.json alone when only it is missing', async () => {
+      const { before, invalidations } = await minted()
+      await rm(join(dir, 'site', 'u', 'qa', 'did.json'))
+      const result = await reconciler(QA_AND_TEST).reconcile({ now: LATER })
+      expect(result.subjects.map((s) => s.action)).toEqual([
+        'republished',
+        'unchanged'
+      ])
+      expect(await snapshot()).toEqual(before)
+      expect(cache.invalidated.slice(invalidations)).toEqual([
+        ['u/qa/did.json']
+      ])
+    })
+
+    it('writes did.json again when it differs from the derivation', async () => {
+      const { before } = await minted()
+      const current = (await files.get('u/qa/did.json'))!
+      await files.put('u/qa/did.json', '{}\n', {
+        expectedVersion: current.version,
+        contentType: 'application/did+json'
+      })
+      const result = await reconciler(QA_AND_TEST).reconcile({ now: LATER })
+      expect(result.subjects[0]!.action).toBe('republished')
+      expect(await snapshot()).toEqual(before)
+    })
+
+    it('writes the log again when the path holds something that is not a log', async () => {
+      const { before } = await minted()
+      const current = (await files.get('u/qa/did.jsonl'))!
+      await files.put('u/qa/did.jsonl', 'not a log\n', {
+        expectedVersion: current.version,
+        contentType: LOG_CONTENT_TYPE
+      })
+      const result = await reconciler(QA_AND_TEST).reconcile({ now: LATER })
+      expect(result.subjects[0]!.action).toBe('republished')
+      expect(await snapshot()).toEqual(before)
+    })
+
+    it('refuses to rebuild a lost log whose record holds more than the first entry', async () => {
+      await minted()
+      const [entry] = (await keyRecord.list()).filter(
+        (e) => e.value.subject === 'qa'
+      )
+      const extra = await keys.createKey({ role: 'signing', signerTag: 'qa' })
+      await keyRecord.put(
+        {
+          ...entry!.value,
+          keys: [
+            ...entry!.value.keys,
+            { ref: extra.ref, role: 'signing', status: 'retired' }
+          ]
+        },
+        entry!.version
+      )
+      await rm(join(dir, 'site', 'u', 'qa'), { recursive: true })
+      await expect(
+        reconciler(QA_AND_TEST).reconcile({ now: LATER })
+      ).rejects.toThrow(/cannot be built again from the record/)
+      expect(await files.list('u/qa/')).toEqual([])
+    })
   })
 
   it('refuses an invalid host', () => {

@@ -115,6 +115,25 @@ describe('npm run reconcile', () => {
     expect({ site: await tree(out), keys: await tree(keys) }).toEqual(before)
   })
 
+  it('publishes the same files again when --out is wiped and --keys kept', async () => {
+    expect((await run(...args())).code).toBe(0)
+    const before = { site: await tree(out), keys: await tree(keys) }
+    await rm(out, { recursive: true })
+    const again = await run(...args())
+    expect(again.code).toBe(0)
+    expect(again.stdout.map((line) => line.split(' ').slice(0, 2))).toEqual(
+      NAMES.map((name) => ['republished', name])
+    )
+    expect({ site: await tree(out), keys: await tree(keys) }).toEqual(before)
+  })
+
+  it('exits 1 when the keys were minted under another host', async () => {
+    expect((await run(...args())).code).toBe(0)
+    const { code, stderr } = await run(...args('id.example.org'))
+    expect(code).toBe(1)
+    expect(stderr.join('\n')).toMatch(/has the host changed\?/)
+  })
+
   it('mints under a host with a port', async () => {
     const { code, stdout } = await run(...args('id.localhost:8787'))
     expect(code).toBe(0)
