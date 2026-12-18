@@ -12,9 +12,9 @@ them on every deploy and on a timer, so nobody mints or rotates a DID by
 hand. The core has no AWS code, so it can also run against local keys and a
 folder.
 
-Work in progress: the subjects-file schema, the core's ports, the local
-adapters, minting and the CLI are here; the AWS adapters, the writer Lambda
-and key rotation are still to come.
+Work in progress: the subjects-file schema, the core's ports, the local and
+AWS adapters, minting and the CLI are here; the KMS key policies, the writer
+Lambda and key rotation are still to come.
 
 ## Layout
 
@@ -28,9 +28,27 @@ and key rotation are still to come.
   directory, published files in a directory (version token: the SHA-256 of
   the content), the key record as a JSON file or in memory, and a no-op
   cache.
+- `src/adapters/aws/` — AWS adapters, imported from
+  `src/adapters/aws/index.ts` (the package index leaves them out, so the CLI
+  loads no AWS SDK):
+  - `KmsKeys`: Ed25519 KMS keys (`ECC_NIST_EDWARDS25519`), ref = key ARN,
+    signing with `ED25519_SHA_512` over the raw message. Tags `dcc:role`
+    (`update` or `signing`) and, for signing keys, `dcc:signer` at creation;
+    `dcc:did` once the DID is known. Aliases are the configured prefix
+    (`alias/dcc-did-host/<env>/`) plus the subject's name. Deletion is
+    `ScheduleKeyDeletion`, never disable.
+  - `S3PublishedFiles`: one object per published path, version = ETag,
+    writes conditioned with `If-None-Match: *` or `If-Match`, each with its
+    `Content-Type` and `Cache-Control: max-age=300`.
+  - `CloudFrontCache`: one invalidation per call, of exactly the paths given.
+  - `DynamoDbKeyRecord`: one item per DID in a table keyed by `pk`, with
+    `type: key-record`, a numeric `version` every write is conditioned on,
+    and the entry as a map. Other rows in the table are left alone.
 - `src/cli/` — `npm run reconcile`, the core against the local adapters.
 - `test/ports/*.suite.ts` — one shared suite per port; every adapter of a
-  port runs it.
+  port runs it. The AWS adapters run them against stateful fakes of S3,
+  DynamoDB, CloudFront and KMS (`test/adapters/aws/fakes.ts`, through
+  `aws-sdk-client-mock`), and against real AWS on request (below).
 
 ## The subjects file
 
@@ -136,6 +154,27 @@ npm run lint
 npm run typecheck
 npm test
 npm run build
+```
+
+### The AWS adapters against real AWS
+
+`npm run test:aws` runs the shared suites against real AWS, with credentials
+and Region from the usual chain (`AWS_PROFILE`, `AWS_REGION`). The KMS suite
+always runs: it makes a few Ed25519 keys under a fresh alias prefix below
+`DCC_DID_HOST_TEST_ALIAS_PREFIX` (default `alias/dcc-did-host/test/`), then
+deletes the aliases and schedules the keys for deletion in 7 days. The
+others run when named, each on a bucket or table kept for these tests, which
+must be empty (the suite refuses one that is not, and empties it after each
+test):
+
+| Variable                            | Suite                                              |
+| ----------------------------------- | -------------------------------------------------- |
+| `DCC_DID_HOST_TEST_BUCKET`          | S3 published files                                 |
+| `DCC_DID_HOST_TEST_TABLE`           | DynamoDB key record (partition key `pk`, a string) |
+| `DCC_DID_HOST_TEST_DISTRIBUTION_ID` | CloudFront invalidations                           |
+
+```sh
+AWS_PROFILE=dcc-staging AWS_REGION=us-east-1 npm run test:aws
 ```
 
 ## License
