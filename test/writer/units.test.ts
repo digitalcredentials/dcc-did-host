@@ -40,6 +40,22 @@ describe('settings', () => {
     })
   })
 
+  it('refuses a signer role in another account than the writer’s', () => {
+    const result = readSettings({
+      ...ENV,
+      SIGNER_ROLES: JSON.stringify({ qa: 'arn:aws:iam::999999999999:role/qa' })
+    })
+    expect(result).toEqual({
+      ok: false,
+      problems: [
+        {
+          name: 'SIGNER_ROLES',
+          problem: "has a role outside WRITER_ROLE_ARN's account"
+        }
+      ]
+    })
+  })
+
   it('has no defaults: each setting missing is reported by name', () => {
     for (const name of SETTING_NAMES) {
       const result = readSettings({ ...ENV, [name]: undefined })

@@ -1,6 +1,6 @@
 import { assertHost } from '../core/dids.js'
 import { SUBJECT_NAME_PATTERN } from '../core/subjects.js'
-import { parseRoleArn } from '../adapters/aws/key-policy.js'
+import { assertSameAccount, parseRoleArn } from '../adapters/aws/key-policy.js'
 
 /**
  * Every environment variable the writer reads, and nothing else does; each is
@@ -137,6 +137,24 @@ export function readSettings(
     return v
   })
   const signerRoles = take('SIGNER_ROLES', parseSignerRoles)
+  // A key's policy names only roles of the account that holds the key.
+  if (signerRoles !== undefined && writerRoleArn !== undefined) {
+    if (
+      Object.values(signerRoles).some((arn) => {
+        try {
+          assertSameAccount(writerRoleArn, arn)
+          return false
+        } catch {
+          return true
+        }
+      })
+    ) {
+      problems.push({
+        name: 'SIGNER_ROLES',
+        problem: "has a role outside WRITER_ROLE_ARN's account"
+      })
+    }
+  }
   const rotationDays = take('ROTATION_DAYS', parseDays)
   const retentionTenant = take('OLD_KEY_RETENTION_DAYS_TENANT', parseRetention)
   const retentionRegistry = take(

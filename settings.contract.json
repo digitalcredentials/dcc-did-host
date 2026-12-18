@@ -41,7 +41,7 @@
         {
           "name": "SIGNER_ROLES",
           "required": "always",
-          "purpose": "JSON object of each subjects-file signerTag to the one IAM role ARN that signs with that tag's keys; {} while there are no subjects. Reconcile fails if a subject's signerTag has no role."
+          "purpose": "JSON object of each subjects-file signerTag to the one IAM role ARN that signs with that tag's keys, in the writer's account; {} while there are no subjects. Reconcile fails if a subject's signerTag has no role."
         },
         {
           "name": "ROTATION_DAYS",
