@@ -27,3 +27,15 @@ export class InvalidPathError extends Error {
     super(`Invalid path ${JSON.stringify(path)}: ${reason}`)
   }
 }
+
+/** The keys port holds no usable key by this reference. */
+export class UnknownKeyError extends Error {
+  readonly name = 'UnknownKeyError'
+
+  constructor(
+    readonly ref: string,
+    reason = 'no such key'
+  ) {
+    super(`Key ${JSON.stringify(ref)}: ${reason}`)
+  }
+}
