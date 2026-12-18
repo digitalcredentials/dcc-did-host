@@ -11,6 +11,8 @@ import { createGenesis } from '../../src/core/webvh.js'
 
 export interface KeysFixture {
   port: KeysPort
+  /** Another instance of the adapter over the same keys. */
+  reopen: () => KeysPort
   cleanup?: () => Promise<void>
 }
 
@@ -140,6 +142,28 @@ export function keysSuite(
       await keys.scheduleDeletion(key.ref)
       await expect(keys.sign(key.ref, MESSAGE)).rejects.toThrow()
       await keys.scheduleDeletion(key.ref)
+    })
+
+    it('keeps every change when two instances write at once', async () => {
+      const other = fixture.reopen()
+      const made = await Promise.all([
+        keys.createKey({ role: 'update' }),
+        other.createKey({ role: 'update' }),
+        keys.createKey({ role: 'signing', signerTag: 'qa' }),
+        other.createKey({ role: 'signing', signerTag: 'test' })
+      ])
+      await Promise.all([
+        keys.tagKey(made[0]!.ref, QA_DID),
+        other.tagKey(made[1]!.ref, QA_DID),
+        keys.moveAlias('qa', made[2]!.ref),
+        other.moveAlias('test', made[3]!.ref)
+      ])
+      for (const key of made) {
+        expect(await other.getPublicKey(key.ref)).toEqual(key.publicKey)
+        expect(await keys.getPublicKey(key.ref)).toEqual(key.publicKey)
+      }
+      expect(await other.resolveAlias('qa')).toBe(made[2]!.ref)
+      expect(await keys.resolveAlias('test')).toBe(made[3]!.ref)
     })
 
     it('refuses an unknown key', async () => {

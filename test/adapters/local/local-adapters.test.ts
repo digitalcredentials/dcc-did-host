@@ -42,7 +42,8 @@ cacheSuite('NoopCache', async () => new NoopCache())
 
 keysSuite('DirectoryKeys', async () => {
   const { dir, cleanup } = await tempDir()
-  return { port: new DirectoryKeys(join(dir, 'keys')), cleanup }
+  const open = () => new DirectoryKeys(join(dir, 'keys'))
+  return { port: open(), reopen: open, cleanup }
 })
 
 describe('DirectoryPublishedFiles on disk', () => {

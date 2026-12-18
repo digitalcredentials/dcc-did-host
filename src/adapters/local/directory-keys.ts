@@ -15,7 +15,7 @@ import type {
 } from '../../core/ports.js'
 import { SUBJECT_NAME_PATTERN } from '../../core/subjects.js'
 import { isNotFound, writeFileAtomic } from './atomic-write.js'
-import { Serial } from './lock.js'
+import { serialFor, type Serial } from './lock.js'
 
 const generateEd25519 = promisify(generateKeyPair)
 
@@ -49,9 +49,13 @@ const REF_PATTERN = /^[0-9a-f-]{36}$/
  * anything served.
  */
 export class DirectoryKeys implements KeysPort {
-  readonly #serial = new Serial()
+  readonly #serial: Serial
 
-  constructor(readonly root: string) {}
+  constructor(readonly root: string) {
+    // One lock per directory in this process, so every instance over the
+    // same keys takes the same lock.
+    this.#serial = serialFor(root)
+  }
 
   async createKey(request: CreateKeyRequest): Promise<CreatedKey> {
     const ref = randomUUID()
