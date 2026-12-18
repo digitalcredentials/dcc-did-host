@@ -21,6 +21,20 @@ export async function writeFileAtomic(
   }
 }
 
+function errorCode(error: unknown): string | undefined {
+  return (error as NodeJS.ErrnoException | undefined)?.code
+}
+
 export function isNotFound(error: unknown): boolean {
-  return (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
+  return errorCode(error) === 'ENOENT'
+}
+
+/**
+ * A read found nothing at the path: it does not exist, a file stands where a
+ * directory would be (`u/qa` is a file, `u/qa/did.json` was asked for), or it
+ * is a directory rather than a file.
+ */
+export function isAbsentOnRead(error: unknown): boolean {
+  const code = errorCode(error)
+  return code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR'
 }

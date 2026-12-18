@@ -8,18 +8,21 @@ import type {
   PutFileOptions,
   Versioned
 } from '../../core/ports.js'
-import { Serial } from './lock.js'
-import { isNotFound, TEMP_SUFFIX, writeFileAtomic } from './atomic-write.js'
+import { serialFor, type Serial } from './lock.js'
+import { isAbsentOnRead, TEMP_SUFFIX, writeFileAtomic } from './atomic-write.js'
 
 /**
  * Published files as plain files under a directory, which any static server
  * can serve. The version token is the SHA-256 of the content. Content types
  * are the serving side's concern here: nothing is stored beside the file.
+ * Every instance on the same root in a process shares one write lock.
  */
 export class DirectoryPublishedFiles implements PublishedFilesPort {
-  readonly #serial = new Serial()
+  readonly #serial: Serial
 
-  constructor(readonly root: string) {}
+  constructor(readonly root: string) {
+    this.#serial = serialFor(root)
+  }
 
   async get(path: string): Promise<Versioned<string> | undefined> {
     const file = this.#resolve(path)
@@ -73,7 +76,7 @@ async function readVersioned(
     const value = await readFile(file, 'utf8')
     return { value, version: versionOf(value) }
   } catch (error) {
-    if (isNotFound(error)) return undefined
+    if (isAbsentOnRead(error)) return undefined
     throw error
   }
 }
@@ -86,7 +89,7 @@ async function walk(
   try {
     entries = await readdir(dir, { withFileTypes: true })
   } catch (error) {
-    if (isNotFound(error)) return
+    if (isAbsentOnRead(error)) return
     throw error
   }
   for (const entry of entries) {
