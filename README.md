@@ -38,9 +38,10 @@ rotation are still to come.
     (`alias/dcc-did-host/<env>/`) plus the subject's name. Deletion is
     `ScheduleKeyDeletion`, never disable. Each key is made with its key
     policy (`key-policy.ts`), naming principals, never tags: the account
-    administers the key through IAM but never signs, grants or moves an
-    alias; the writer's role (`writerRoleArn`) manages it, signs only with
-    update keys and points only signing keys' aliases; the one role the
+    administers the key through IAM, its policy included, but never signs,
+    grants or moves an alias; the writer's role (`writerRoleArn`) reads it
+    and schedules its deletion but cannot change its policy, signs only
+    with update keys and points only signing keys' aliases; the one role the
     subject's signer tag maps to (`signerRoles`) signs with its signing
     keys. A signer tag with no role makes no key.
   - `S3PublishedFiles`: one object per published path, version = ETag,

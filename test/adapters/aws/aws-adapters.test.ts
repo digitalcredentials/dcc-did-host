@@ -512,7 +512,6 @@ describe('KMS key policies', () => {
           Action: [
             'kms:DescribeKey',
             'kms:GetPublicKey',
-            'kms:PutKeyPolicy',
             'kms:ScheduleKeyDeletion',
             'kms:Sign'
           ],
@@ -536,7 +535,6 @@ describe('KMS key policies', () => {
           Action: [
             'kms:DescribeKey',
             'kms:GetPublicKey',
-            'kms:PutKeyPolicy',
             'kms:ScheduleKeyDeletion',
             'kms:CreateAlias',
             'kms:UpdateAlias',
@@ -553,6 +551,25 @@ describe('KMS key policies', () => {
         }
       ]
     })
+  })
+
+  it('lets only the account change a key policy', () => {
+    for (const request of [
+      { role: 'update' as const, writerRoleArn: WRITER },
+      {
+        role: 'signing' as const,
+        writerRoleArn: WRITER,
+        signerRoleArn: QA_SIGNER
+      }
+    ]) {
+      expect(
+        keyPolicy(request)
+          .Statement.filter((statement) =>
+            statement.Action.includes('kms:PutKeyPolicy')
+          )
+          .map((statement) => statement.Principal.AWS)
+      ).toEqual(['arn:aws:iam::111122223333:root'])
+    }
   })
 
   it('lets exactly one principal sign, and nobody grant', () => {

@@ -26,8 +26,9 @@ export interface KeyPolicyRequest {
 const ROLE_ARN = /^arn:(aws[a-z-]*):iam::(\d{12}):role\/[\w+=,.@/-]+$/
 
 /**
- * What the account may do to a key through IAM: administer it, read it and
- * delete it, but never sign with it, grant anyone a use of it (no
+ * What the account may do to a key through IAM: administer it (including
+ * changing its policy, to recover a key or move a signer to a new role),
+ * read it and delete it, but never sign with it, grant anyone a use of it (no
  * `CreateGrant`) or point an alias at it. A key policy that left the
  * account out could be changed by nobody but the writer; this keeps the key
  * in the account's hands without letting any IAM policy (the deploy
@@ -49,13 +50,14 @@ export const ACCOUNT_ACTIONS = [
 ] as const
 
 /**
- * What the writer may do to any key it made: read it, write its policy and
- * schedule its deletion.
+ * What the writer may do to any key it made: read it and schedule its
+ * deletion. It may not change a key's policy: a writer that could would
+ * be one step from signing with a signing key. Changing a policy is the
+ * account's, through IAM.
  */
 export const WRITER_ACTIONS = [
   'kms:DescribeKey',
   'kms:GetPublicKey',
-  'kms:PutKeyPolicy',
   'kms:ScheduleKeyDeletion'
 ] as const
 
