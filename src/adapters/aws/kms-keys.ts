@@ -19,7 +19,7 @@ import type {
 } from '../../core/ports.js'
 import { SUBJECT_NAME_PATTERN } from '../../core/subjects.js'
 import { errorName } from './errors.js'
-import { keyPolicy, parseRoleArn } from './key-policy.js'
+import { assertSameAccount, keyPolicy, parseRoleArn } from './key-policy.js'
 
 /** The tags every managed key carries; each names a DID, never a host name. */
 export const KEY_TAGS = {
@@ -98,7 +98,7 @@ export class KmsKeys implements KeysPort {
     parseRoleArn(options.writerRoleArn)
     for (const [tag, arn] of Object.entries(options.signerRoles)) {
       try {
-        parseRoleArn(arn)
+        assertSameAccount(options.writerRoleArn, arn)
       } catch (error) {
         throw new Error(`Signer role for ${JSON.stringify(tag)}`, {
           cause: error

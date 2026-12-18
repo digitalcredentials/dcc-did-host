@@ -430,6 +430,32 @@ describe('KmsKeys calls', () => {
     expect(fake.mock.commandCalls(GetPublicKeyCommand)).toHaveLength(calls + 1)
   })
 
+  it("refuses a signer role outside the writer role's account", async () => {
+    const client = new KMSClient({})
+    for (const elsewhere of [
+      'arn:aws:iam::999988887777:role/dcc-test-exchange-qa-signer',
+      'arn:aws-us-gov:iam::111122223333:role/dcc-test-exchange-qa-signer'
+    ]) {
+      expect(
+        () =>
+          new KmsKeys({
+            client,
+            aliasPrefix: ALIAS_PREFIX,
+            writerRoleArn: WRITER,
+            signerRoles: { ...SIGNER_ROLES, qa: elsewhere }
+          })
+      ).toThrow(/Signer role for "qa"/)
+      expect(() =>
+        keyPolicy({
+          role: 'signing',
+          writerRoleArn: WRITER,
+          signerRoleArn: elsewhere
+        })
+      ).toThrow(/not in the writer's account/)
+    }
+    expect(fake.mock.commandCalls(CreateKeyCommand)).toHaveLength(0)
+  })
+
   it('makes no signing key for a signer tag with no signer role', async () => {
     const keys = kmsKeys()
     await expect(
