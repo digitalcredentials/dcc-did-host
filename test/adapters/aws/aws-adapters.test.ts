@@ -555,6 +555,25 @@ describe('KMS key policies', () => {
     })
   })
 
+  it('lets the account and the writer change a key policy, and no signer', () => {
+    for (const request of [
+      { role: 'update' as const, writerRoleArn: WRITER },
+      {
+        role: 'signing' as const,
+        writerRoleArn: WRITER,
+        signerRoleArn: QA_SIGNER
+      }
+    ]) {
+      expect(
+        keyPolicy(request)
+          .Statement.filter((statement) =>
+            statement.Action.includes('kms:PutKeyPolicy')
+          )
+          .map((statement) => statement.Principal.AWS)
+      ).toEqual(['arn:aws:iam::111122223333:root', WRITER])
+    }
+  })
+
   it('lets exactly one principal sign, and nobody grant', () => {
     for (const request of [
       { role: 'update' as const, writerRoleArn: WRITER },
