@@ -4,6 +4,8 @@ import type { KeyRecordEntry, KeyRecordPort } from '../../src/core/ports.js'
 
 export interface KeyRecordFixture {
   port: KeyRecordPort
+  /** Another instance of the adapter over the same store as `port`. */
+  reopen: () => KeyRecordPort
   cleanup?: () => Promise<void>
 }
 
@@ -128,6 +130,63 @@ export function keyRecordSuite(
         VersionConflictError
       )
     })
+
+    it('lets only one of two racing creates win across instances', async () => {
+      const other = fixture.reopen()
+      const results = await Promise.allSettled([
+        record.put(qa, null),
+        other.put({ ...qa, keys: [] }, null)
+      ])
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+      const lost = results.filter((r) => r.status === 'rejected')
+      expect(lost).toHaveLength(1)
+      expect((lost[0] as PromiseRejectedResult).reason).toBeInstanceOf(
+        VersionConflictError
+      )
+    })
+
+    it('lets only one of two racing updates win across instances', async () => {
+      const v1 = await record.put(qa, null)
+      const other = fixture.reopen()
+      const results = await Promise.allSettled([
+        record.put({ ...qa, keys: [] }, v1),
+        other.put({ ...qa, keys: [qa.keys[0]!] }, v1)
+      ])
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+      expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1)
+    })
+
+    it('keeps racing writes to different DIDs across instances', async () => {
+      const other = fixture.reopen()
+      const dids = ['d1', 'd2', 'd3', 'd4'].map(
+        (name) => `did:webvh:QmSCID:id.staging.dccommons.org:u:${name}`
+      )
+      await Promise.all(
+        dids.map((did, i) =>
+          (i % 2 === 0 ? record : other).put(
+            { did, subject: did.split(':').pop()!, keys: [] },
+            null
+          )
+        )
+      )
+      expect((await record.list()).map((e) => e.value.did)).toEqual(dids)
+    })
+
+    it('sees writes made through another instance', async () => {
+      const version = await fixture.reopen().put(qa, null)
+      expect(await record.get(QA_DID)).toEqual({ value: qa, version })
+    })
+
+    it.each(['constructor', '__proto__', 'toString'])(
+      'treats %j as an ordinary key',
+      async (did) => {
+        expect(await record.get(did)).toBeUndefined()
+        const entry = { did, subject: 'odd', keys: [] }
+        const version = await record.put(entry, null)
+        expect(await record.get(did)).toEqual({ value: entry, version })
+        expect(await record.list()).toEqual([{ value: entry, version }])
+      }
+    )
 
     it('does not let callers change stored entries by mutation', async () => {
       const entry = structuredClone(qa)

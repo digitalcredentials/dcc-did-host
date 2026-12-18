@@ -7,6 +7,7 @@ import {
   DirectoryPublishedFiles,
   JsonFileKeyRecord,
   MemoryKeyRecord,
+  MemoryKeyRecordStore,
   NoopCache
 } from '../../../src/adapters/local/index.js'
 import { cacheSuite } from '../../ports/cache.suite.js'
@@ -21,14 +22,20 @@ async function tempDir() {
 
 publishedFilesSuite('DirectoryPublishedFiles', async () => {
   const { dir, cleanup } = await tempDir()
-  return { port: new DirectoryPublishedFiles(join(dir, 'site')), cleanup }
+  const open = () => new DirectoryPublishedFiles(join(dir, 'site'))
+  return { port: open(), reopen: open, cleanup }
 })
 
-keyRecordSuite('MemoryKeyRecord', async () => ({ port: new MemoryKeyRecord() }))
+keyRecordSuite('MemoryKeyRecord', async () => {
+  const store = new MemoryKeyRecordStore()
+  const open = () => new MemoryKeyRecord(store)
+  return { port: open(), reopen: open }
+})
 
 keyRecordSuite('JsonFileKeyRecord', async () => {
   const { dir, cleanup } = await tempDir()
-  return { port: new JsonFileKeyRecord(join(dir, 'keys.json')), cleanup }
+  const open = () => new JsonFileKeyRecord(join(dir, 'keys.json'))
+  return { port: open(), reopen: open, cleanup }
 })
 
 cacheSuite('NoopCache', async () => new NoopCache())
