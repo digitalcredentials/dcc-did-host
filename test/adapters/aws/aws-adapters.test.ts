@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   CloudFrontCache,
   DynamoDbKeyRecord,
+  keyPolicy,
   KmsKeys,
   S3PublishedFiles
 } from '../../../src/adapters/aws/index.js'
@@ -42,8 +43,18 @@ const cloudFrontCache = () =>
     client: new CloudFrontClient({}),
     distributionId: DISTRIBUTION
   })
+const WRITER = 'arn:aws:iam::111122223333:role/dcc-test-dcc-did-host-writer'
+const QA_SIGNER = 'arn:aws:iam::111122223333:role/dcc-test-exchange-qa-signer'
+const TEST_SIGNER =
+  'arn:aws:iam::111122223333:role/dcc-test-exchange-test-signer'
+const SIGNER_ROLES = { qa: QA_SIGNER, test: TEST_SIGNER }
 const kmsKeys = () =>
-  new KmsKeys({ client: new KMSClient({}), aliasPrefix: ALIAS_PREFIX })
+  new KmsKeys({
+    client: new KMSClient({}),
+    aliasPrefix: ALIAS_PREFIX,
+    writerRoleArn: WRITER,
+    signerRoles: SIGNER_ROLES
+  })
 
 publishedFilesSuite('S3PublishedFiles (mocked S3)', async () => {
   const { mock } = fakeS3()
@@ -358,6 +369,8 @@ describe('KmsKeys calls', () => {
     const keys = new KmsKeys({
       client: new KMSClient({}),
       aliasPrefix: ALIAS_PREFIX,
+      writerRoleArn: WRITER,
+      signerRoles: SIGNER_ROLES,
       deletionWindowDays: 7
     })
     const key = await keys.createKey({ role: 'signing', signerTag: 'qa' })
@@ -369,21 +382,171 @@ describe('KmsKeys calls', () => {
     expect(fake.keys.get(key.ref)!.state).toBe('PendingDeletion')
   })
 
-  it('refuses a bad alias prefix or deletion window', () => {
-    const client = new KMSClient({})
-    expect(
-      () => new KmsKeys({ client, aliasPrefix: 'alias/dcc-did-host/test' })
+  it('refuses a bad alias prefix, deletion window or role', () => {
+    const good = {
+      client: new KMSClient({}),
+      aliasPrefix: ALIAS_PREFIX,
+      writerRoleArn: WRITER,
+      signerRoles: SIGNER_ROLES
+    }
+    expect(() => new KmsKeys(good)).not.toThrow()
+    for (const bad of [
+      { aliasPrefix: 'alias/dcc-did-host/test' },
+      { aliasPrefix: 'dcc-did-host/test/' },
+      { deletionWindowDays: 6 },
+      { writerRoleArn: 'arn:aws:iam::111122223333:user/someone' },
+      { writerRoleArn: 'dcc-test-dcc-did-host-writer' },
+      { signerRoles: { qa: 'arn:aws:iam::111122223333:root' } }
+    ]) {
+      expect(() => new KmsKeys({ ...good, ...bad })).toThrow()
+    }
+  })
+
+  it('makes no signing key for a signer tag with no signer role', async () => {
+    const keys = kmsKeys()
+    await expect(
+      keys.createKey({ role: 'signing', signerTag: 'registry-members' })
+    ).rejects.toThrow(/No signer role for signer tag "registry-members"/)
+    await expect(keys.createKey({ role: 'signing' })).rejects.toThrow(
+      /signer tag/
+    )
+    expect(fake.mock.commandCalls(CreateKeyCommand)).toHaveLength(0)
+  })
+})
+
+describe('KMS key policies', () => {
+  let fake: ReturnType<typeof fakeKms>
+  beforeEach(() => {
+    fake = fakeKms()
+  })
+  afterEach(() => {
+    fake.mock.restore()
+  })
+
+  const ACCOUNT = {
+    Sid: 'AccountAdministersKeyButDoesNotSign',
+    Effect: 'Allow',
+    Principal: { AWS: 'arn:aws:iam::111122223333:root' },
+    Action: [
+      'kms:DescribeKey',
+      'kms:GetPublicKey',
+      'kms:GetKeyPolicy',
+      'kms:PutKeyPolicy',
+      'kms:ListResourceTags',
+      'kms:TagResource',
+      'kms:UntagResource',
+      'kms:UpdateKeyDescription',
+      'kms:ListGrants',
+      'kms:RevokeGrant',
+      'kms:ScheduleKeyDeletion',
+      'kms:CancelKeyDeletion'
+    ],
+    Resource: '*'
+  }
+
+  it('makes an update key that only the writer signs with', async () => {
+    const key = await kmsKeys().createKey({ role: 'update' })
+    expect(fake.keys.get(key.ref)!.policy).toEqual({
+      Version: '2012-10-17',
+      Id: 'dcc-did-host-update-key',
+      Statement: [
+        ACCOUNT,
+        {
+          Sid: 'WriterManagesKey',
+          Effect: 'Allow',
+          Principal: { AWS: WRITER },
+          Action: [
+            'kms:DescribeKey',
+            'kms:GetPublicKey',
+            'kms:PutKeyPolicy',
+            'kms:ScheduleKeyDeletion',
+            'kms:Sign'
+          ],
+          Resource: '*'
+        }
+      ]
+    })
+  })
+
+  it("makes a signing key that only its subject's signer role signs with", async () => {
+    const key = await kmsKeys().createKey({ role: 'signing', signerTag: 'qa' })
+    expect(fake.keys.get(key.ref)!.policy).toEqual({
+      Version: '2012-10-17',
+      Id: 'dcc-did-host-signing-key',
+      Statement: [
+        ACCOUNT,
+        {
+          Sid: 'WriterManagesKey',
+          Effect: 'Allow',
+          Principal: { AWS: WRITER },
+          Action: [
+            'kms:DescribeKey',
+            'kms:GetPublicKey',
+            'kms:PutKeyPolicy',
+            'kms:ScheduleKeyDeletion',
+            'kms:CreateAlias',
+            'kms:UpdateAlias',
+            'kms:DeleteAlias'
+          ],
+          Resource: '*'
+        },
+        {
+          Sid: 'SignerSigns',
+          Effect: 'Allow',
+          Principal: { AWS: QA_SIGNER },
+          Action: ['kms:Sign', 'kms:GetPublicKey', 'kms:DescribeKey'],
+          Resource: '*'
+        }
+      ]
+    })
+  })
+
+  it('lets exactly one principal sign, and nobody grant', () => {
+    for (const request of [
+      { role: 'update' as const, writerRoleArn: WRITER },
+      {
+        role: 'signing' as const,
+        writerRoleArn: WRITER,
+        signerRoleArn: TEST_SIGNER
+      }
+    ]) {
+      const statements = keyPolicy(request).Statement
+      expect(
+        statements
+          .filter((statement) => statement.Action.includes('kms:Sign'))
+          .map((statement) => statement.Principal.AWS)
+      ).toEqual([request.role === 'update' ? WRITER : TEST_SIGNER])
+      for (const statement of statements) {
+        expect(statement.Effect).toBe('Allow')
+        expect(statement.Action.some((action) => action.includes('*'))).toBe(
+          false
+        )
+        expect(statement.Action).not.toContain('kms:CreateGrant')
+      }
+    }
+  })
+
+  it('takes the account and partition from the writer role', () => {
+    const policy = keyPolicy({
+      role: 'update',
+      writerRoleArn:
+        'arn:aws-us-gov:iam::444455556666:role/path/dcc-prod-dcc-did-host-writer'
+    })
+    expect(policy.Statement[0]!.Principal.AWS).toBe(
+      'arn:aws-us-gov:iam::444455556666:root'
+    )
+  })
+
+  it('refuses a signing key without its signer role, and an update key with one', () => {
+    expect(() =>
+      keyPolicy({ role: 'signing', writerRoleArn: WRITER })
     ).toThrow()
-    expect(
-      () => new KmsKeys({ client, aliasPrefix: 'dcc-did-host/test/' })
-    ).toThrow()
-    expect(
-      () =>
-        new KmsKeys({
-          client,
-          aliasPrefix: ALIAS_PREFIX,
-          deletionWindowDays: 6
-        })
+    expect(() =>
+      keyPolicy({
+        role: 'update',
+        writerRoleArn: WRITER,
+        signerRoleArn: QA_SIGNER
+      })
     ).toThrow()
   })
 })

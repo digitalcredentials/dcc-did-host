@@ -13,8 +13,8 @@ hand. The core has no AWS code, so it can also run against local keys and a
 folder.
 
 Work in progress: the subjects-file schema, the core's ports, the local and
-AWS adapters, minting and the CLI are here; the KMS key policies, the writer
-Lambda and key rotation are still to come.
+AWS adapters, minting and the CLI are here; the writer Lambda and key
+rotation are still to come.
 
 ## Layout
 
@@ -36,7 +36,13 @@ Lambda and key rotation are still to come.
     (`update` or `signing`) and, for signing keys, `dcc:signer` at creation;
     `dcc:did` once the DID is known. Aliases are the configured prefix
     (`alias/dcc-did-host/<env>/`) plus the subject's name. Deletion is
-    `ScheduleKeyDeletion`, never disable.
+    `ScheduleKeyDeletion`, never disable. Each key is made with its key
+    policy (`key-policy.ts`), naming principals, never tags: the account
+    administers the key through IAM but never signs, grants or moves an
+    alias; the writer's role (`writerRoleArn`) manages it, signs only with
+    update keys and points only signing keys' aliases; the one role the
+    subject's signer tag maps to (`signerRoles`) signs with its signing
+    keys. A signer tag with no role makes no key.
   - `S3PublishedFiles`: one object per published path, version = ETag,
     writes conditioned with `If-None-Match: *` or `If-Match`, each with its
     `Content-Type` and `Cache-Control: max-age=300`.
@@ -159,22 +165,26 @@ npm run build
 ### The AWS adapters against real AWS
 
 `npm run test:aws` runs the shared suites against real AWS, with credentials
-and Region from the usual chain (`AWS_PROFILE`, `AWS_REGION`). The KMS suite
-always runs: it makes a few Ed25519 keys under a fresh alias prefix below
-`DCC_DID_HOST_TEST_ALIAS_PREFIX` (default `alias/dcc-did-host/test/`), then
-deletes the aliases and schedules the keys for deletion in 7 days. The
-others run when named, each on a bucket or table kept for these tests, which
-must be empty (the suite refuses one that is not, and empties it after each
-test):
+and Region from the usual chain (`AWS_PROFILE`, `AWS_REGION`). Each suite
+runs when what it needs is named. The KMS suite makes a few Ed25519 keys
+whose policies name the role the tests run as, as both writer and signer,
+under a fresh alias prefix below `DCC_DID_HOST_TEST_ALIAS_PREFIX` (default
+`alias/dcc-did-host/test/`), then deletes the aliases and schedules the keys
+for deletion in 7 days. The S3 and DynamoDB suites each need a bucket or
+table kept for these tests, which must be empty (the suite refuses one that
+is not, and empties it after each test):
 
-| Variable                            | Suite                                              |
-| ----------------------------------- | -------------------------------------------------- |
-| `DCC_DID_HOST_TEST_BUCKET`          | S3 published files                                 |
-| `DCC_DID_HOST_TEST_TABLE`           | DynamoDB key record (partition key `pk`, a string) |
-| `DCC_DID_HOST_TEST_DISTRIBUTION_ID` | CloudFront invalidations                           |
+| Variable                            | Suite                                                   |
+| ----------------------------------- | ------------------------------------------------------- |
+| `DCC_DID_HOST_TEST_ROLE_ARN`        | KMS keys (the IAM role the tests run as, with its path) |
+| `DCC_DID_HOST_TEST_BUCKET`          | S3 published files                                      |
+| `DCC_DID_HOST_TEST_TABLE`           | DynamoDB key record (partition key `pk`, a string)      |
+| `DCC_DID_HOST_TEST_DISTRIBUTION_ID` | CloudFront invalidations                                |
 
 ```sh
-AWS_PROFILE=dcc-staging AWS_REGION=us-east-1 npm run test:aws
+AWS_PROFILE=dcc-staging AWS_REGION=us-east-1 \
+  DCC_DID_HOST_TEST_ROLE_ARN=arn:aws:iam::<account>:role/<path>/<role> \
+  npm run test:aws
 ```
 
 ## License

@@ -290,6 +290,8 @@ export interface FakeKey {
   privateKey: KeyObject
   publicKeyDer: Buffer
   tags: Map<string, string>
+  /** The key policy it was made with, parsed; KMS's default if none. */
+  policy: unknown
   state: 'Enabled' | 'PendingDeletion'
   pendingWindowInDays?: number
 }
@@ -355,12 +357,14 @@ export function fakeKms() {
       KeyUsage,
       Origin,
       BypassPolicyLockoutSafetyCheck,
+      Policy,
       Tags = []
     } = input as {
       KeySpec?: string
       KeyUsage?: string
       Origin?: string
       BypassPolicyLockoutSafetyCheck?: boolean
+      Policy?: string
       Tags?: { TagKey: string; TagValue: string }[]
     }
     // As the writer's IAM policy allows it: the key spec, usage and origin
@@ -384,6 +388,7 @@ export function fakeKms() {
       privateKey,
       publicKeyDer: publicKey.export({ format: 'der', type: 'spki' }),
       tags: new Map(Tags.map((tag) => [tag.TagKey, tag.TagValue])),
+      policy: Policy === undefined ? 'default' : JSON.parse(Policy),
       state: 'Enabled'
     }
     keys.set(key.arn, key)

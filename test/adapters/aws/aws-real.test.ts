@@ -3,8 +3,11 @@
  * Credentials and Region come from the usual AWS chain (`AWS_PROFILE`,
  * `AWS_REGION`). Each suite runs only when what it needs is named:
  *
- * - KMS: always, with aliases under a fresh
- *   `${DCC_DID_HOST_TEST_ALIAS_PREFIX}r<random>/` (default prefix
+ * - KMS: `DCC_DID_HOST_TEST_ROLE_ARN`, the IAM role the tests run as (for
+ *   SSO, the role's ARN with its path, not the assumed-role session's).
+ *   Every key's policy names it as both the writer and the signer role,
+ *   so the suite can sign with update and signing keys. Aliases go under a
+ *   fresh `${DCC_DID_HOST_TEST_ALIAS_PREFIX}r<random>/` (default prefix
  *   `alias/dcc-did-host/test/`). Each test's aliases are deleted and its
  *   keys scheduled for deletion (7 days) afterwards.
  * - S3: `DCC_DID_HOST_TEST_BUCKET`, an empty bucket used for nothing else.
@@ -46,6 +49,7 @@ const REAL = env.DCC_DID_HOST_AWS_TEST === '1'
 const BUCKET = env.DCC_DID_HOST_TEST_BUCKET
 const TABLE = env.DCC_DID_HOST_TEST_TABLE
 const DISTRIBUTION = env.DCC_DID_HOST_TEST_DISTRIBUTION_ID
+const ROLE = env.DCC_DID_HOST_TEST_ROLE_ARN
 const ALIAS_PREFIX =
   env.DCC_DID_HOST_TEST_ALIAS_PREFIX ?? 'alias/dcc-did-host/test/'
 
@@ -53,7 +57,7 @@ describe.skipIf(REAL)('AWS adapters against real AWS', () => {
   it.skip('run with DCC_DID_HOST_AWS_TEST=1 (see this file)', () => {})
 })
 
-if (REAL) {
+if (REAL && ROLE !== undefined) {
   const kms = new KMSClient({})
 
   keysSuite('KmsKeys (real KMS)', async () => {
@@ -68,7 +72,13 @@ if (REAL) {
       }
     }
     const open = () =>
-      new TrackedKmsKeys({ client: kms, aliasPrefix, deletionWindowDays: 7 })
+      new TrackedKmsKeys({
+        client: kms,
+        aliasPrefix,
+        writerRoleArn: ROLE,
+        signerRoles: { qa: ROLE, test: ROLE },
+        deletionWindowDays: 7
+      })
     const port = open()
     return {
       port,
@@ -85,7 +95,9 @@ if (REAL) {
       }
     }
   })
+}
 
+if (REAL) {
   if (BUCKET !== undefined) {
     const s3 = new S3Client({})
     publishedFilesSuite('S3PublishedFiles (real S3)', async () => {

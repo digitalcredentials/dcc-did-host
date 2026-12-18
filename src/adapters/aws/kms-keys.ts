@@ -18,6 +18,7 @@ import type {
 } from '../../core/ports.js'
 import { SUBJECT_NAME_PATTERN } from '../../core/subjects.js'
 import { errorName } from './errors.js'
+import { keyPolicy, parseRoleArn } from './key-policy.js'
 
 /** The tags every managed key carries; each names a DID, never a host name. */
 export const KEY_TAGS = {
@@ -36,6 +37,17 @@ export interface KmsKeysOptions {
    * `alias/dcc-did-host/<env>/`. A subject's alias is this plus its name.
    */
   aliasPrefix: string
+  /**
+   * The writer's role (`WRITER_ROLE_ARN`): every key's policy lets it manage
+   * the key, and only it signs with update keys.
+   */
+  writerRoleArn: string
+  /**
+   * Each signer tag's role (`SIGNER_ROLES`): the one role that signs with
+   * the signing keys made for that tag. A signing key whose tag is not here
+   * is not made.
+   */
+  signerRoles: Readonly<Record<string, string>>
   /** Days KMS waits before deleting a key scheduled for deletion (7–30). */
   deletionWindowDays?: number
 }
@@ -50,10 +62,16 @@ const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex')
  * signature any Ed25519 library makes. Aliases are `aliasPrefix` + the
  * subject's name. Deletion is `ScheduleKeyDeletion`; a key is never only
  * disabled.
+ *
+ * Each key is made with its policy (`keyPolicy`): the account administers
+ * it and never signs; only the writer signs with an update key; only the
+ * signer role mapped to the subject's signer tag signs with a signing key.
  */
 export class KmsKeys implements KeysPort {
   readonly #client: KMSClient
   readonly #aliasPrefix: string
+  readonly #writerRoleArn: string
+  readonly #signerRoles: Readonly<Record<string, string>>
   readonly #deletionWindowDays: number
 
   constructor(options: KmsKeysOptions) {
@@ -66,12 +84,31 @@ export class KmsKeys implements KeysPort {
     if (!Number.isInteger(days) || days < 7 || days > 30) {
       throw new Error(`Invalid KMS deletion window ${days}: expected 7 to 30`)
     }
+    parseRoleArn(options.writerRoleArn)
+    for (const [tag, arn] of Object.entries(options.signerRoles)) {
+      try {
+        parseRoleArn(arn)
+      } catch (error) {
+        throw new Error(`Signer role for ${JSON.stringify(tag)}`, {
+          cause: error
+        })
+      }
+    }
     this.#client = options.client
     this.#aliasPrefix = options.aliasPrefix
+    this.#writerRoleArn = options.writerRoleArn
+    this.#signerRoles = { ...options.signerRoles }
     this.#deletionWindowDays = days
   }
 
   async createKey(request: CreateKeyRequest): Promise<CreatedKey> {
+    const policy = keyPolicy({
+      role: request.role,
+      writerRoleArn: this.#writerRoleArn,
+      ...(request.role === 'signing'
+        ? { signerRoleArn: this.#signerRoleFor(request.signerTag) }
+        : {})
+    })
     const tags: Tag[] = [{ TagKey: KEY_TAGS.role, TagValue: request.role }]
     if (request.signerTag !== undefined) {
       tags.push({ TagKey: KEY_TAGS.signer, TagValue: request.signerTag })
@@ -82,6 +119,7 @@ export class KmsKeys implements KeysPort {
         KeyUsage: 'SIGN_VERIFY',
         Origin: 'AWS_KMS',
         Description: `dcc-did-host ${request.role} key`,
+        Policy: JSON.stringify(policy),
         Tags: tags
       })
     )
@@ -200,6 +238,21 @@ export class KmsKeys implements KeysPort {
       )
       if (KeyMetadata?.KeyState !== 'PendingDeletion') throw error
     }
+  }
+
+  #signerRoleFor(signerTag: string | undefined): string {
+    if (signerTag === undefined) {
+      throw new Error('A signing key needs a signer tag')
+    }
+    const arn = Object.hasOwn(this.#signerRoles, signerTag)
+      ? this.#signerRoles[signerTag]
+      : undefined
+    if (arn === undefined) {
+      throw new Error(
+        `No signer role for signer tag ${JSON.stringify(signerTag)}: add it to the signer roles`
+      )
+    }
+    return arn
   }
 
   #aliasName(alias: string): string {
