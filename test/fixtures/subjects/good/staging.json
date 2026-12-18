@@ -1,0 +1,58 @@
+{
+  "subjects": [
+    {
+      "name": "qa",
+      "kind": "tenant",
+      "rotate": "scheduled",
+      "signerTag": "qa"
+    },
+    {
+      "name": "test",
+      "kind": "tenant",
+      "rotate": "scheduled",
+      "signerTag": "test"
+    },
+    {
+      "name": "dcc",
+      "kind": "tenant",
+      "rotate": "scheduled",
+      "signerTag": "dcc"
+    },
+    {
+      "name": "registry",
+      "kind": "registry",
+      "rotate": "on-demand",
+      "signerTag": "registry-members"
+    },
+    {
+      "name": "registry-orgs",
+      "kind": "registry",
+      "rotate": "scheduled",
+      "signerTag": "registry-members"
+    },
+    {
+      "name": "registry-individuals",
+      "kind": "registry",
+      "rotate": "scheduled",
+      "signerTag": "registry-members"
+    },
+    {
+      "name": "registry-test",
+      "kind": "registry",
+      "rotate": "on-demand",
+      "signerTag": "registry-test"
+    },
+    {
+      "name": "registry-test-orgs",
+      "kind": "registry",
+      "rotate": "scheduled",
+      "signerTag": "registry-test"
+    },
+    {
+      "name": "registry-test-individuals",
+      "kind": "registry",
+      "rotate": "scheduled",
+      "signerTag": "registry-test"
+    }
+  ]
+}

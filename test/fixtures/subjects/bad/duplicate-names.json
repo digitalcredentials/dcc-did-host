@@ -1,0 +1,16 @@
+{
+  "subjects": [
+    {
+      "name": "qa",
+      "kind": "tenant",
+      "rotate": "scheduled",
+      "signerTag": "qa"
+    },
+    {
+      "name": "qa",
+      "kind": "registry",
+      "rotate": "on-demand",
+      "signerTag": "registry-test"
+    }
+  ]
+}

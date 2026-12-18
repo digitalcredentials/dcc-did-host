@@ -1,0 +1,10 @@
+{
+  "subjects": [
+    {
+      "name": "qa",
+      "kind": "external",
+      "rotate": "scheduled",
+      "signerTag": "qa"
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "subjects": [
+    {
+      "name": "qa",
+      "kind": "tenant",
+      "rotate": "scheduled",
+      "signerTag": "qa",
+      "compromised": [
+        "did:web:id.staging.dccommons.org:u:qa#z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK"
+      ]
+    },
+    {
+      "name": "old-tenant",
+      "kind": "tenant",
+      "rotate": "scheduled",
+      "signerTag": "old-tenant",
+      "retired": true
+    },
+    {
+      "name": "0day",
+      "kind": "tenant",
+      "rotate": "on-demand",
+      "signerTag": "0day",
+      "compromised": []
+    }
+  ]
+}
