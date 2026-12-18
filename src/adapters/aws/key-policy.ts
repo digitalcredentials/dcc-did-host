@@ -119,7 +119,7 @@ export function keyPolicy(request: KeyPolicyRequest): KeyPolicy {
     if (request.signerRoleArn === undefined) {
       throw new Error('A signing key needs its signer role')
     }
-    parseRoleArn(request.signerRoleArn)
+    assertSameAccount(request.writerRoleArn, request.signerRoleArn)
     statements.push({
       Sid: 'SignerSigns',
       Effect: 'Allow',
@@ -134,6 +134,26 @@ export function keyPolicy(request: KeyPolicyRequest): KeyPolicy {
     Version: '2012-10-17',
     Id: `dcc-did-host-${request.role}-key`,
     Statement: statements
+  }
+}
+
+/**
+ * Refuse a signer role in another partition or account than the writer's:
+ * a key's policy names only roles of the account that holds the key.
+ */
+export function assertSameAccount(
+  writerRoleArn: string,
+  signerRoleArn: string
+): void {
+  const writer = parseRoleArn(writerRoleArn)
+  const signer = parseRoleArn(signerRoleArn)
+  if (
+    signer.partition !== writer.partition ||
+    signer.account !== writer.account
+  ) {
+    throw new Error(
+      `Signer role ${signerRoleArn} is not in the writer's account (arn:${writer.partition}:iam::${writer.account})`
+    )
   }
 }
 
