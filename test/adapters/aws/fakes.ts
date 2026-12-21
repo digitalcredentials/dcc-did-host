@@ -14,6 +14,7 @@ import {
 } from '@aws-sdk/client-cloudfront'
 import {
   ConditionalCheckFailedException,
+  DeleteItemCommand,
   DynamoDBClient,
   GetItemCommand,
   PutItemCommand,
@@ -194,6 +195,15 @@ export function fakeDynamoDb() {
     return {}
   })
 
+  // The writer's role may not delete from the table (the platform template
+  // grants GetItem, PutItem and Scan on it), so a DeleteItem fails any test.
+  mock.on(DeleteItemCommand).callsFake(() => {
+    throw Object.assign(
+      new Error('User is not authorized to perform: dynamodb:DeleteItem'),
+      { name: 'AccessDeniedException', $metadata: { httpStatusCode: 400 } }
+    )
+  })
+
   mock.on(ScanCommand).callsFake((input) => {
     const {
       FilterExpression,
@@ -236,8 +246,9 @@ export function fakeDynamoDb() {
 }
 
 /**
- * The condition and filter expressions the key record uses, and no others:
- * `attribute_not_exists(<name>)` and `<name> = <value>` joined by `AND`.
+ * The condition and filter expressions the adapters use, and no others:
+ * `attribute_not_exists(<name>)`, `<name> = <value>` and `<name> < <value>`
+ * (numbers), joined by `AND`, and those groups joined by `OR`.
  */
 function holds(
   expression: string,
@@ -245,7 +256,11 @@ function holds(
   names: Record<string, string> = {},
   values: Item = {}
 ): boolean {
-  return expression.split(' AND ').every((clause) => {
+  return expression
+    .split(' OR ')
+    .some((group) => group.split(' AND ').every(clauseHolds))
+
+  function clauseHolds(clause: string): boolean {
     const notExists = /^attribute_not_exists\((#?\w+)\)$/.exec(clause)
     if (notExists) return item?.[name(notExists[1]!)] === undefined
     const equals = /^(#?\w+) = (:\w+)$/.exec(clause)
@@ -258,10 +273,20 @@ function holds(
         JSON.stringify(actual) === JSON.stringify(expected)
       )
     }
+    const less = /^(#?\w+) < (:\w+)$/.exec(clause)
+    if (less) {
+      const actual = item?.[name(less[1]!)]?.N
+      const limit = values[less[2]!]?.N
+      return (
+        actual !== undefined &&
+        limit !== undefined &&
+        Number(actual) < Number(limit)
+      )
+    }
     throw new Error(
       `The fake table does not understand ${JSON.stringify(clause)}`
     )
-  })
+  }
 
   function name(token: string): string {
     return token.startsWith('#') ? names[token]! : token

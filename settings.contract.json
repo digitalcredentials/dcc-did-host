@@ -1,0 +1,74 @@
+{
+  "$comment": "Every environment variable each function reads, under its handler string exactly as a template names it. src/writer/settings.ts reads them all and nothing else does; test/writer/settings.test.ts checks this file against it. AWS_* variables and the other variables Lambda sets are not listed. App code has no defaults: every setting is set by the deploying template.",
+  "functions": {
+    "lambda/index.handler": {
+      "settings": [
+        {
+          "name": "ENVIRONMENT",
+          "required": "always",
+          "purpose": "The environment's name, such as staging or prod: lowercase letters and digits."
+        },
+        {
+          "name": "ID_HOST",
+          "required": "always",
+          "purpose": "The host DIDs are minted under, such as id.staging.dccommons.org. Never changes for a deployment: a DID recorded under another host fails its subject."
+        },
+        {
+          "name": "BUCKET_NAME",
+          "required": "always",
+          "purpose": "The private bucket that holds the published logs and documents (u/<name>/did.jsonl and did.json)."
+        },
+        {
+          "name": "KEY_RECORD_TABLE_NAME",
+          "required": "always",
+          "purpose": "The DynamoDB table of the private key record, partition key pk. The writer's reconcile lease and due-time rows live in it too."
+        },
+        {
+          "name": "DISTRIBUTION_ID_PARAMETER",
+          "required": "always",
+          "purpose": "The name of the SSM parameter that holds the CloudFront distribution's id, which the writer invalidates (/dcc/<env>/dcc-did-host/distribution-id). The id is not an environment variable because the distribution depends on this function's URL."
+        },
+        {
+          "name": "KMS_ALIAS_PREFIX",
+          "required": "always",
+          "purpose": "Where this environment's KMS aliases live, ending in a slash: alias/dcc-did-host/<env>/. A subject's signing alias is this plus its name."
+        },
+        {
+          "name": "WRITER_ROLE_ARN",
+          "required": "always",
+          "purpose": "The writer's own IAM role. Every key policy the writer writes grants it management of the key."
+        },
+        {
+          "name": "SIGNER_ROLES",
+          "required": "always",
+          "purpose": "JSON object of each subjects-file signerTag to the one IAM role ARN that signs with that tag's keys, in the writer's account; {} while there are no subjects. Reconcile fails if a subject's signerTag has no role."
+        },
+        {
+          "name": "ROTATION_DAYS",
+          "required": "always",
+          "purpose": "Days a scheduled signing key is used before it is rotated: a positive whole number."
+        },
+        {
+          "name": "OLD_KEY_RETENTION_DAYS_TENANT",
+          "required": "always",
+          "purpose": "Days a tenant's retired public key stays in its log: a positive whole number, or forever."
+        },
+        {
+          "name": "OLD_KEY_RETENTION_DAYS_REGISTRY",
+          "required": "always",
+          "purpose": "Days a registry DID's retired public key stays in its log: a positive whole number, or forever."
+        },
+        {
+          "name": "BUILD_REPO",
+          "required": "always",
+          "purpose": "The repository this build is of; /health/ready reports it."
+        },
+        {
+          "name": "BUILD_SHA",
+          "required": "always",
+          "purpose": "The 40-character commit SHA of this build; /health/ready reports it."
+        }
+      ]
+    }
+  }
+}

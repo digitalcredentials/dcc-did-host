@@ -13,8 +13,8 @@ hand. The core has no AWS code, so it can also run against local keys and a
 folder.
 
 Work in progress: the subjects-file schema, the core's ports, the local and
-AWS adapters, minting and the CLI are here; the writer Lambda and key
-rotation are still to come.
+AWS adapters, minting, the CLI and the writer Lambda are here; key rotation
+is still to come.
 
 ## Layout
 
@@ -53,7 +53,14 @@ rotation are still to come.
   - `DynamoDbKeyRecord`: one item per DID in a table keyed by `pk`, with
     `type: key-record`, a numeric `version` every write is conditioned on,
     and the entry as a map. Other rows in the table are left alone.
+  - `DynamoDbLease` and `DynamoDbDueTimes`: the writer's own rows in that
+    table, the reconcile lease and the times mints have been due (below).
+- `src/writer/` — the writer Lambda: the one function that holds the AWS
+  adapters (see [The writer Lambda](#the-writer-lambda)).
 - `src/cli/` — `npm run reconcile`, the core against the local adapters.
+- `settings.contract.json` — every environment variable the writer reads,
+  under its handler string; `dcc-platform` checks its template against it.
+- `scripts/build-lambda.mjs` — `npm run build:lambda`, the Lambda bundle.
 - `test/ports/*.suite.ts` — one shared suite per port; every adapter of a
   port runs it. The AWS adapters run them against stateful fakes of S3,
   DynamoDB, CloudFront and KMS (`test/adapters/aws/fakes.ts`, through
@@ -134,6 +141,67 @@ recorded `created` time), and a `did.json` that is missing or differs from
 the derivation is written again; only the paths written are invalidated. A
 DID in the key record that was minted under another host fails its subject:
 the host is not changed by changing configuration.
+
+## The writer Lambda
+
+One function, `lambda/index.handler` (`src/writer/`), answers three kinds of
+event, told apart by their shape:
+
+- **A Function URL request** (CloudFront sends `/health/*` to it) is answered
+  by a Hono app. `GET /health/ready` answers 200
+  `{"status":"ready","build":{"repo","sha"}}`, or 503 with `problems` naming a
+  setting that did not read or the key record table or bucket it could not
+  reach. It writes nothing and carries no values. Any other request is a 404.
+- **A CloudFormation custom resource** (`Custom::Reconcile`). On Create and
+  Update it runs `reconcile` against the subjects file in the build, named by
+  the properties `SubjectsFile` (a path inside the build, such as
+  `dcc-platform/subjects.json`) and `SubjectsSha256`, and answers SUCCESS, or
+  FAILED with the reason, so a failed reconcile fails the deploy; a reconcile
+  still running 5 seconds before Lambda would stop it is answered FAILED too.
+  A response that cannot be sent is tried once more, then logged (without its
+  URL) and thrown. The response URL must be https on `amazonaws.com`. The file is
+  refused unless its SHA-256 is the one named. On Delete it does nothing and
+  answers SUCCESS.
+- **The hourly schedule**, whose event is
+  `{"kind":"schedule","subjectsFile":…,"subjectsSha256":…}`. It runs the same
+  `reconcile`, and throws if it fails, so Lambda's `Errors` metric counts it.
+
+Before any work a run refuses a subjects file with a signer tag that
+`SIGNER_ROLES` maps to no role. Then it takes the **lease**, so only one
+reconcile works at a time: a conditional item in the key record's table
+(`pk` `lease#reconcile`, which is no DID and has no `type: key-record`),
+which expires when the invocation would have timed out (the writer's role may not delete from the table, so a run releases it by writing it again as expired). If the lease is held,
+the schedule exits cleanly and does nothing; a deploy waits for it, and fails
+if it is still held when there is too little time left to run, so a deploy
+never reports success for a reconcile that did not happen.
+
+After a failed run the writer records, in a second row of the same table
+(`state#due-since`), since when each subject's mint has been due. The oldest
+one, once more than a day late, is logged on every run as a
+`ROTATION_OVERDUE` line (`level` `ERROR`, with `subject`, `dueSeconds` and
+`overdueSeconds`); the platform's metric filter turns it into the
+`RotationOverdue` metric. Only minting is due work so far.
+
+Logs are one JSON object per line (`timestamp`, `level`, `event`, fields),
+written to stdout by `src/writer/logger.ts`: no headers, whole events,
+secrets or email addresses, and errors by name and message only.
+
+**Settings.** Every setting is required, none has a default, and each is in
+`settings.contract.json`: `ENVIRONMENT`, `ID_HOST`, `BUCKET_NAME`,
+`KEY_RECORD_TABLE_NAME`, `DISTRIBUTION_ID_PARAMETER` (the name of the SSM
+parameter that holds the distribution's id, which the writer reads when it
+reconciles), `KMS_ALIAS_PREFIX`, `WRITER_ROLE_ARN`, `SIGNER_ROLES` (JSON,
+each signer tag to its role ARN), `ROTATION_DAYS`,
+`OLD_KEY_RETENTION_DAYS_TENANT`, `OLD_KEY_RETENTION_DAYS_REGISTRY` (a whole
+number or `forever`), `BUILD_REPO` and `BUILD_SHA`. A missing or invalid one
+never crashes start-up: `/health/ready` names it, and a reconcile fails
+naming it.
+
+**The build.** `npm run build:lambda` (part of `npm run build`) bundles
+`src/writer/index.ts` with esbuild into `dist/lambda/lambda/index.mjs`, with
+every dependency inside it except the AWS SDK's service clients, which the
+Node 24 runtime provides. `dist/lambda/` is what `dcc-platform` zips; it
+copies the subjects file in beside the bundle as `dcc-platform/subjects.json`.
 
 ## Running it locally
 
