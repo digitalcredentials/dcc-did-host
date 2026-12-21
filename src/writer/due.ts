@@ -44,16 +44,18 @@ export function pendingWork(
   policy: LifecyclePolicy,
   now: Date
 ): PendingWork[] {
-  const pending: PendingWork[] = []
+  const pending = new Map<string, PendingWork>()
   for (const subject of subjects.subjects) {
     const held = entries.filter((entry) => entry.subject === subject.name)
     for (const work of dueWork(subject, held, policy, now)) {
+      // One action can be due for several keys (two old keys to delete):
+      // the work has been due since the earliest of them.
       const key = dueKey(subject.name, work.action)
-      if (pending.some((p) => p.key === key)) continue
-      pending.push({ key, ...(work.since ? { since: work.since } : {}) })
+      const since = earliest(pending.get(key)?.since, work.since)
+      pending.set(key, { key, ...(since !== undefined ? { since } : {}) })
     }
   }
-  return pending
+  return [...pending.values()]
 }
 
 /**
@@ -103,4 +105,14 @@ export function sameDueTimes(a: DueSince, b: DueSince): boolean {
   return (
     keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k])
   )
+}
+
+/** The earlier of two times; a time known beats one that is not. */
+function earliest(
+  a: string | undefined,
+  b: string | undefined
+): string | undefined {
+  if (a === undefined) return b
+  if (b === undefined) return a
+  return Date.parse(b) < Date.parse(a) ? b : a
 }

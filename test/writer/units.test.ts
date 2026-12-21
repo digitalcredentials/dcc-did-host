@@ -186,6 +186,41 @@ describe('the due times', () => {
     })
   })
 
+  it('counts work due for several keys from the earliest of them', () => {
+    const retired = (ref: string, at: string) => ({
+      ref,
+      role: 'signing' as const,
+      status: 'retired' as const,
+      verificationMethodId: `did:1#z6Mk${ref}`,
+      retired: at
+    })
+    expect(
+      pendingWork(
+        { subjects: [subjects.subjects[0]!] },
+        [
+          {
+            did: 'did:1',
+            subject: 'a',
+            created: '2026-12-10T00:00:00Z',
+            keys: [
+              retired('s2', '2026-12-12T00:00:00.000Z'),
+              retired('s1', '2026-12-11T00:00:00.000Z'),
+              {
+                ref: 's3',
+                role: 'signing',
+                status: 'current',
+                verificationMethodId: 'did:1#z6Mks3',
+                activated: '2026-12-12T00:00:00.000Z'
+              }
+            ]
+          }
+        ],
+        policy,
+        new Date('2026-12-18T00:00:00Z')
+      )
+    ).toEqual([{ key: 'a:delete-key', since: '2026-12-12T00:00:00.000Z' }])
+  })
+
   it('keeps the earliest time known for a subject, and drops the rest', () => {
     const now = new Date('2026-12-18T00:00:00Z')
     expect(
