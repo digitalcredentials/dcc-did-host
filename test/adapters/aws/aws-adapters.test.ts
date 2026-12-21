@@ -693,4 +693,100 @@ describe('reconcile over the AWS adapters (mocked AWS)', () => {
     })
     expect(again.subjects[0]?.action).toBe('unchanged')
   })
+
+  it('rotates, acts on a compromised key and retires a subject', async () => {
+    const files = s3Files()
+    const keys = kmsKeys()
+    const qa = {
+      name: 'qa',
+      kind: 'tenant' as const,
+      rotate: 'scheduled' as const,
+      signerTag: 'qa'
+    }
+    const run = (
+      subjects: (typeof qa & Record<string, unknown>)[],
+      hours: number
+    ) =>
+      new Reconciler({
+        host: 'id.staging.dccommons.org',
+        subjects: { subjects },
+        keys,
+        files,
+        cache: cloudFrontCache(),
+        keyRecord: dynamoDbRecord(),
+        lifecycle: {
+          rotationDays: 7,
+          retentionDays: { tenant: 30, registry: 'forever' }
+        }
+      }).reconcile({
+        // In the past: a resolver refuses log entries from the future.
+        now: new Date(Date.parse('2026-01-05T00:00:00Z') + hours * 3600_000)
+      })
+    const kms = fakes[3] as ReturnType<typeof fakeKms>
+    const recorded = async () => {
+      const [entry] = await dynamoDbRecord().list()
+      return entry!.value
+    }
+    const current = async () =>
+      (await recorded()).keys.find(
+        (k) => k.role === 'signing' && k.status === 'current'
+      )!
+
+    await run([qa], 0)
+    const first = await current()
+    await run([qa], 7 * 24)
+    await run([qa], 7 * 24 + 1)
+    const second = await current()
+    expect(second.ref).not.toBe(first.ref)
+    expect(await keys.resolveAlias('qa')).toBe(second.ref)
+    expect(kms.keys.get(second.ref)!.tags.get('dcc:did')).toBe(
+      (await recorded()).did
+    )
+    expect(kms.keys.get(second.ref)!.tags.get('dcc:signer')).toBe('qa')
+    await run([qa], 8 * 24 + 1)
+    expect(kms.keys.get(first.ref)!.state).toBe('PendingDeletion')
+
+    // A compromised update key, after its predecessor signing key's
+    // private key is gone: the record's public keys are enough.
+    const update = (await recorded()).keys.find((k) => k.role === 'update')!
+    const result = await run(
+      [
+        {
+          ...qa,
+          compromised: [
+            update.publicKeyMultibase!,
+            second.verificationMethodId!
+          ]
+        }
+      ],
+      9 * 24
+    )
+    expect(result.subjects[0]!.steps).toEqual([
+      'compromise-marked',
+      'key-created',
+      'log-updated',
+      'alias-moved',
+      'deletion-scheduled'
+    ])
+    const third = await current()
+    expect(await keys.resolveAlias('qa')).toBe(third.ref)
+    expect(kms.keys.get(second.ref)!.state).toBe('PendingDeletion')
+    expect(kms.keys.get(update.ref)!.state).toBe('PendingDeletion')
+    const log = parseLog((await files.get('u/qa/did.jsonl'))!.value)
+    const resolved = await resolveLog(log)
+    expect(log).toHaveLength(3)
+    expect(resolved.doc.verificationMethod!.map((vm) => vm.id)).toEqual([
+      first.verificationMethodId,
+      third.verificationMethodId
+    ])
+
+    // Retired: its signing key goes, its update key stays.
+    await run([{ ...qa, retired: true }], 10 * 24)
+    expect(kms.keys.get(third.ref)!.state).toBe('PendingDeletion')
+    const newUpdate = (await recorded()).keys.find(
+      (k) => k.role === 'update' && k.status === 'current'
+    )!
+    expect(kms.keys.get(newUpdate.ref)!.state).toBe('Enabled')
+    expect(parseLog((await files.get('u/qa/did.jsonl'))!.value)).toEqual(log)
+  })
 })

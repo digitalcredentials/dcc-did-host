@@ -56,7 +56,7 @@
         {
           "name": "OLD_KEY_RETENTION_DAYS_REGISTRY",
           "required": "always",
-          "purpose": "Days a registry DID's retired public key stays in its log: a positive whole number, or forever."
+          "purpose": "How long a registry DID's retired public key stays in its log: must be forever, as registry DIDs keep old public keys in every environment."
         },
         {
           "name": "BUILD_REPO",

@@ -170,4 +170,179 @@ describe('npm run reconcile', () => {
     expect(code).toBe(1)
     expect(stderr.join('\n')).toMatch(/Invalid host/)
   })
+
+  it('exits 2 on a lifecycle option that is not a number of days', async () => {
+    for (const bad of [
+      ['--rotation-days', '0'],
+      ['--retention-tenant', 'soon']
+    ]) {
+      const { code, stderr } = await run(...args(), ...bad)
+      expect(code).toBe(2)
+      expect(stderr.join('\n')).toMatch(/must be a positive whole number/)
+    }
+    // Registry DIDs keep old public keys for ever: there is no such option.
+    const registry = await run(...args(), '--retention-registry', '30')
+    expect(registry.code).toBe(2)
+    expect(registry.stderr.join('\n')).toMatch(/retention-registry/)
+  })
+
+  /**
+   * The whole lifecycle, from the command line with a fake clock: mint,
+   * rotate twice, compromise a key, retire a subject. After every run each
+   * log verifies with the library and each did.json is its derivation.
+   */
+  describe('the key lifecycle with a fake clock', () => {
+    const DAY = 86_400_000
+    // In the past: a resolver refuses log entries from the future.
+    const T0 = Date.parse('2026-01-05T00:00:00Z')
+
+    async function runAt(ms: number, subjects: unknown, ...extra: string[]) {
+      const file = join(dir, 'subjects.json')
+      await writeFile(file, JSON.stringify(subjects))
+      const stdout: string[] = []
+      const stderr: string[] = []
+      const code = await runReconcileCli(
+        [
+          ...args('id.localhost', file),
+          '--rotation-days',
+          '7',
+          '--retention-tenant',
+          '30',
+          ...extra
+        ],
+        {
+          stdout: (line) => stdout.push(line),
+          stderr: (line) => stderr.push(line),
+          now: () => new Date(T0 + ms)
+        }
+      )
+      expect(stderr).toEqual([])
+      expect(code).toBe(0)
+      for (const name of NAMES) await verified(name)
+      return stdout
+    }
+
+    async function verified(name: string) {
+      const log = readLogFromString(
+        await readFile(join(out, 'u', name, 'did.jsonl'), 'utf8')
+      )
+      const { did, doc, meta } = await resolveDIDFromLog(log, {
+        network: 'none'
+      })
+      expect(meta.error, name).toBeUndefined()
+      expect(meta.deactivated).toBe(false)
+      expect(
+        JSON.parse(await readFile(join(out, 'u', name, 'did.json'), 'utf8'))
+      ).toEqual(generateParallelDidWeb(did, doc!))
+      return {
+        entries: log.length,
+        keys: doc!.verificationMethod!.map((vm) => vm.id),
+        updateKeys: meta.updateKeys
+      }
+    }
+
+    async function recorded(name: string) {
+      const record = JSON.parse(
+        await readFile(join(keys, KEY_RECORD_FILE), 'utf8')
+      ) as Record<string, { value: KeyRecordEntry }>
+      return Object.values(record).find((e) => e.value.subject === name)!.value
+    }
+
+    const line = (stdout: string[], name: string) =>
+      stdout.find((l) => l.split(' ')[1] === name)!
+
+    it('mints, rotates twice, acts on a compromised key and retires a subject', async () => {
+      const fixture = JSON.parse(await readFile(FIXTURE, 'utf8')) as {
+        subjects: Record<string, unknown>[]
+      }
+
+      // Mint.
+      await runAt(0, fixture)
+
+      // Two rotations of the scheduled tenants: publish, move the alias an
+      // hour later, delete the old private key a day after that.
+      for (const week of [1, 2]) {
+        const start = week * 7 * DAY + (week - 1) * 2 * 3_600_000
+        const published = await runAt(start, fixture)
+        expect(line(published, 'qa')).toMatch(
+          /^updated qa .* \(key-created, log-updated\)$/
+        )
+        expect(line(published, 'registry')).toMatch(/^unchanged registry/)
+        expect(line(await runAt(start + 3_600_000, fixture), 'qa')).toMatch(
+          /\(alias-moved\)$/
+        )
+        expect(
+          line(await runAt(start + 3_600_000 + DAY, fixture), 'qa')
+        ).toMatch(/\(deletion-scheduled\)$/)
+      }
+      expect(await verified('qa')).toMatchObject({ entries: 3 })
+      expect((await verified('qa')).keys).toHaveLength(3)
+      expect(await verified('registry')).toMatchObject({ entries: 1 })
+
+      // Compromise test's current signing key.
+      const test = await recorded('test')
+      const suspect = test.keys.find(
+        (k) => k.role === 'signing' && k.status === 'current'
+      )!
+      const compromised = {
+        subjects: fixture.subjects.map((s) =>
+          s.name === 'test'
+            ? { ...s, compromised: [suspect.verificationMethodId] }
+            : s
+        )
+      }
+      const marked = await runAt(20 * DAY, compromised)
+      expect(line(marked, 'test')).toMatch(
+        /\(compromise-marked, key-created, log-updated, alias-moved, deletion-scheduled\)$/
+      )
+      const afterCompromise = await verified('test')
+      expect(afterCompromise.entries).toBe(4)
+      expect(afterCompromise.keys).not.toContain(suspect.verificationMethodId)
+
+      // Retire qa: its log is kept as it was, and never deactivated.
+      const before = await verified('qa')
+      const retired = {
+        subjects: compromised.subjects.map((s) =>
+          s.name === 'qa' ? { ...s, retired: true } : s
+        )
+      }
+      expect(line(await runAt(21 * DAY, retired), 'qa')).toMatch(
+        /\(retired, deletion-scheduled\)$/
+      )
+      expect(await verified('qa')).toEqual(before)
+      expect(
+        (await recorded('qa')).keys.filter(
+          (k) => k.role === 'signing' && k.deletionScheduled === undefined
+        )
+      ).toEqual([])
+
+      // Past 30 days' retention test's two rotated-out keys leave its log,
+      // in the entry that also adds its next rotation's key; retired qa's
+      // log stays as it was.
+      const later = await runAt(50 * DAY, retired)
+      expect(line(later, 'qa')).toMatch(/^unchanged qa/)
+      expect(await verified('qa')).toEqual(before)
+      const testNow = await recorded('test')
+      expect(
+        testNow.keys.filter((k) => k.role === 'signing' && k.removed)
+      ).toHaveLength(3)
+      expect((await verified('test')).keys).toEqual(
+        testNow.keys
+          .filter(
+            (k) =>
+              k.role === 'signing' &&
+              (k.status === 'current' || k.status === 'pending')
+          )
+          .map((k) => k.verificationMethodId)
+      )
+
+      // And then nothing is due.
+      const quiet = await runAt(50 * DAY, retired)
+      expect(quiet.map((l) => l.split(' ')[0])).toEqual([
+        'unchanged',
+        'unchanged',
+        'unchanged'
+      ])
+    })
+  })
 })

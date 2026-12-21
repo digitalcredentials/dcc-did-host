@@ -11,7 +11,7 @@ import {
 import { Reconciler } from '../../src/core/reconcile.js'
 import { createHandler } from '../../src/writer/handler.js'
 import { createLogger } from '../../src/writer/logger.js'
-import { readSettings } from '../../src/writer/settings.js'
+import { lifecycleSettings, readSettings } from '../../src/writer/settings.js'
 import {
   context,
   customResourceEvent,
@@ -33,14 +33,15 @@ describe('the writer around the core', () => {
     await rm(dir, { recursive: true, force: true })
   })
 
-  function writer() {
+  function writer(clock = { now: NOW }) {
     const keyRecord = new MemoryKeyRecord()
+    const keys = new DirectoryKeys(join(dir, 'keys'))
     const lease = new MemoryLease()
     const responses: string[] = []
     const handler = createHandler({
       settings: readSettings(ENV),
       log: createLogger({ write: () => undefined }),
-      now: () => NOW,
+      now: () => clock.now,
       sleep: async () => undefined,
       readSubjects: async () => SUBJECTS,
       respond: async (_url, body) => {
@@ -58,14 +59,15 @@ describe('the writer around the core', () => {
           new Reconciler({
             host: settings.idHost,
             subjects,
-            keys: new DirectoryKeys(join(dir, 'keys')),
+            keys,
             files: new DirectoryPublishedFiles(join(dir, 'site')),
             cache: new NoopCache(),
-            keyRecord
+            keyRecord,
+            lifecycle: lifecycleSettings(settings)
           })
       })
     })
-    return { handler, keyRecord, lease, responses }
+    return { handler, keyRecord, keys, lease, responses }
   }
 
   it('mints on the deploy, and the hourly run after it changes nothing', async () => {
@@ -91,5 +93,42 @@ describe('the writer around the core', () => {
     expect(
       await readFile(join(dir, 'site', 'u', 'qa', 'did.jsonl'), 'utf8')
     ).toBe(log)
+  })
+
+  it('rotates on the hourly schedule, by the settings ROTATION_DAYS names', async () => {
+    // In the past: a resolver refuses log entries from the future.
+    const start = new Date('2026-01-05T00:00:00Z')
+    const clock = { now: start }
+    const w = writer(clock)
+    await w.handler(customResourceEvent('Create'), context())
+    const hourly = async (hours: number, id: string) => {
+      clock.now = new Date(start.getTime() + hours * 3600_000)
+      const result = await w.handler(scheduleEvent, context(300_000, id))
+      return (
+        result as {
+          result: { subjects: { action: string; steps?: string[] }[] }
+        }
+      ).result.subjects[0]!
+    }
+    // ROTATION_DAYS is 7 in the test settings.
+    expect((await hourly(7 * 24 - 1, 'r1')).action).toBe('unchanged')
+    expect((await hourly(7 * 24, 'r2')).steps).toEqual([
+      'key-created',
+      'log-updated'
+    ])
+    expect((await hourly(7 * 24 + 1, 'r3')).steps).toEqual(['alias-moved'])
+    expect((await hourly(8 * 24 + 1, 'r4')).steps).toEqual([
+      'deletion-scheduled'
+    ])
+    const qa = (await w.keyRecord.list()).find((e) => e.value.subject === 'qa')!
+    expect(await w.keys.resolveAlias('qa')).toBe(
+      qa.value.keys.find((k) => k.role === 'signing' && k.status === 'current')!
+        .ref
+    )
+    const log = await readFile(
+      join(dir, 'site', 'u', 'qa', 'did.jsonl'),
+      'utf8'
+    )
+    expect(log.trim().split('\n')).toHaveLength(2)
   })
 })

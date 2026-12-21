@@ -110,9 +110,23 @@ export interface CachePort {
 // ---------------------------------------------------------------------------
 // Key record
 
-export type KeyStatus = 'current' | 'retired'
+/**
+ * Where a key is in its life:
+ * - `pending`: made to replace the current key of its role, and listed (or
+ *   about to be listed) in the log, but not in use yet;
+ * - `current`: the key in use: the one a signing alias points at, or the
+ *   update key that signs log entries;
+ * - `retired`: no longer in use. Its private key is deleted once
+ *   `deletionScheduled` is set; its public key may stay listed.
+ */
+export type KeyStatus = 'pending' | 'current' | 'retired'
 
-/** One managed key of a DID: the private facts the published log does not hold. */
+/**
+ * One managed key of a DID: the private facts the published log does not
+ * hold. Times are ISO 8601. Keys recorded before key rotation existed carry
+ * only `ref`, `role`, `status` and a signing key's `verificationMethodId`;
+ * every time field is optional for them.
+ */
 export interface KeyRecordKey {
   /** The adapter's reference to the key: a KMS key ARN, or a local key id. */
   ref: string
@@ -120,6 +134,20 @@ export interface KeyRecordKey {
   /** Signing keys: the verification-method id in the DID document. */
   verificationMethodId?: string
   status: KeyStatus
+  /** The public key as a Multikey (`z6Mk…`), as the log lists it. */
+  publicKeyMultibase?: string
+  /** When a published log first listed the key. */
+  published?: string
+  /** When the key became `current`. */
+  activated?: string
+  /** When the key became `retired`. */
+  retired?: string
+  /** When its private key was scheduled for deletion; it signs no more. */
+  deletionScheduled?: string
+  /** Signing keys: when a log entry took the public key out of the document. */
+  removed?: string
+  /** When the key was found named under the subject's `compromised`. */
+  compromised?: string
 }
 
 /**
@@ -148,6 +176,11 @@ export interface KeyRecordEntry {
    * mint and removes it.
    */
   minting?: true
+  /**
+   * When the subject was retired: its signing keys were retired with it and
+   * its log is written no more, except to act on a compromised key.
+   */
+  retired?: string
 }
 
 export interface KeyRecordPort {

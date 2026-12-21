@@ -294,8 +294,14 @@ describe('Reconciler', () => {
     const result = await reconciler({
       subjects: [subject('qa', { retired: true })]
     }).reconcile({ now: LATER })
-    expect(result.subjects[0]!.action).toBe('unchanged')
-    expect(await snapshot()).toEqual(before)
+    expect(result.subjects[0]).toMatchObject({
+      action: 'updated',
+      steps: ['retired', 'deletion-scheduled']
+    })
+    const after = await snapshot()
+    expect(after.record).toHaveLength(1)
+    expect(after.record[0]!.value.did).toBe(before.record[0]!.value.did)
+    expect(after.files).toEqual(before.files)
   })
 
   describe('a run that dies is finished by the next', () => {

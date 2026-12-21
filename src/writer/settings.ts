@@ -1,4 +1,9 @@
 import { assertHost } from '../core/dids.js'
+import type {
+  LifecyclePolicy,
+  Retention,
+  RetentionDays
+} from '../core/lifecycle.js'
 import { SUBJECT_NAME_PATTERN } from '../core/subjects.js'
 import { assertSameAccount, parseRoleArn } from '../adapters/aws/key-policy.js'
 
@@ -25,8 +30,7 @@ export const SETTING_NAMES = [
 
 export type SettingName = (typeof SETTING_NAMES)[number]
 
-/** How long an old key's public half stays in a log: a number of days, or for ever. */
-export type Retention = number | 'forever'
+export type { Retention }
 
 export interface Settings {
   environment: string
@@ -42,7 +46,7 @@ export interface Settings {
   /** Each signer tag's role. */
   signerRoles: Readonly<Record<string, string>>
   rotationDays: number
-  oldKeyRetentionDays: { tenant: Retention; registry: Retention }
+  oldKeyRetentionDays: RetentionDays
   build: { repo: string; sha: string }
 }
 
@@ -159,7 +163,7 @@ export function readSettings(
   const retentionTenant = take('OLD_KEY_RETENTION_DAYS_TENANT', parseRetention)
   const retentionRegistry = take(
     'OLD_KEY_RETENTION_DAYS_REGISTRY',
-    parseRetention
+    parseRegistryRetention
   )
   const buildRepo = take('BUILD_REPO', (v) => v)
   const buildSha = take('BUILD_SHA', (v) =>
@@ -241,10 +245,28 @@ function parseDays(value: string): number {
   return Number(value)
 }
 
+/** Registry DIDs keep old public keys for ever, in every environment. */
+function parseRegistryRetention(value: string): 'forever' {
+  if (value !== 'forever') {
+    throw new Error('must be forever: registry DIDs keep old public keys')
+  }
+  return value
+}
+
 function parseRetention(value: string): Retention {
   if (value === 'forever') return value
   if (!/^[1-9][0-9]*$/.test(value)) {
     throw new Error('must be a positive whole number or forever')
   }
   return Number(value)
+}
+
+/** The lifecycle settings the deploy sets; the rest take the core's defaults. */
+export function lifecycleSettings(
+  settings: Settings
+): Pick<LifecyclePolicy, 'rotationDays' | 'retentionDays'> {
+  return {
+    rotationDays: settings.rotationDays,
+    retentionDays: settings.oldKeyRetentionDays
+  }
 }

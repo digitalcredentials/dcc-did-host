@@ -1,5 +1,6 @@
 export * from './core/dids.js'
 export * from './core/errors.js'
+export * from './core/lifecycle.js'
 export * from './core/multikey.js'
 export * from './core/paths.js'
 export type * from './core/ports.js'

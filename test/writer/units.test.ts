@@ -4,7 +4,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parseSubjectsFile } from '../../src/core/subjects.js'
-import { dueTimes, oldestDue, pendingMints } from '../../src/writer/due.js'
+import {
+  dueKey,
+  dueTimes,
+  oldestDue,
+  parseDueKey,
+  pendingWork
+} from '../../src/writer/due.js'
+import { lifecyclePolicy } from '../../src/core/lifecycle.js'
 import { createLogger, describeError } from '../../src/writer/logger.js'
 import { readSettings, SETTING_NAMES } from '../../src/writer/settings.js'
 import {
@@ -89,6 +96,8 @@ describe('settings', () => {
     ['ROTATION_DAYS', '1.5'],
     ['OLD_KEY_RETENTION_DAYS_TENANT', 'never'],
     ['OLD_KEY_RETENTION_DAYS_REGISTRY', '-1'],
+    // Registry DIDs keep old public keys for ever in every environment.
+    ['OLD_KEY_RETENTION_DAYS_REGISTRY', '30'],
     ['BUILD_SHA', 'abc123']
   ])('refuses %s = %s', (name, value) => {
     const result = readSettings({ ...ENV, [name]: value })
@@ -118,19 +127,98 @@ describe('the due times', () => {
     ]
   })
 
+  const policy = lifecyclePolicy({ rotationDays: 7 }, 300)
+
   it('finds the mints still due', () => {
     expect(
-      pendingMints(subjects, [
-        { did: 'did:1', subject: 'a', keys: [] },
-        {
-          did: 'did:2',
-          subject: 'b',
-          keys: [],
-          minting: true,
-          created: '2026-12-01T00:00:00Z'
-        }
-      ])
-    ).toEqual([{ name: 'b', created: '2026-12-01T00:00:00Z' }, { name: 'd' }])
+      pendingWork(
+        subjects,
+        [
+          { did: 'did:1', subject: 'a', keys: [] },
+          {
+            did: 'did:2',
+            subject: 'b',
+            keys: [],
+            minting: true,
+            created: '2026-12-01T00:00:00Z'
+          }
+        ],
+        policy,
+        new Date('2026-12-18T00:00:00Z')
+      )
+    ).toEqual([{ key: 'b', since: '2026-12-01T00:00:00Z' }, { key: 'd' }])
+  })
+
+  it('finds lifecycle work still due, keyed by subject and action', () => {
+    expect(
+      pendingWork(
+        subjects,
+        [
+          {
+            did: 'did:1',
+            subject: 'a',
+            created: '2026-12-01T00:00:00Z',
+            keys: [
+              {
+                ref: 's1',
+                role: 'signing',
+                status: 'current',
+                verificationMethodId: 'did:1#z6Mk1'
+              }
+            ]
+          },
+          { did: 'did:3', subject: 'c', keys: [] },
+          { did: 'did:4', subject: 'd', keys: [] }
+        ],
+        policy,
+        new Date('2026-12-18T00:00:00Z')
+      )
+    ).toEqual([
+      { key: 'a:rotate', since: '2026-12-08T00:00:00.000Z' },
+      { key: 'b' },
+      { key: 'c:retire' }
+    ])
+    expect(dueKey('qa', 'mint')).toBe('qa')
+    expect(parseDueKey('qa')).toEqual({ subject: 'qa', action: 'mint' })
+    expect(parseDueKey('qa:move-alias')).toEqual({
+      subject: 'qa',
+      action: 'move-alias'
+    })
+  })
+
+  it('counts work due for several keys from the earliest of them', () => {
+    const retired = (ref: string, at: string) => ({
+      ref,
+      role: 'signing' as const,
+      status: 'retired' as const,
+      verificationMethodId: `did:1#z6Mk${ref}`,
+      retired: at
+    })
+    expect(
+      pendingWork(
+        { subjects: [subjects.subjects[0]!] },
+        [
+          {
+            did: 'did:1',
+            subject: 'a',
+            created: '2026-12-10T00:00:00Z',
+            keys: [
+              retired('s2', '2026-12-12T00:00:00.000Z'),
+              retired('s1', '2026-12-11T00:00:00.000Z'),
+              {
+                ref: 's3',
+                role: 'signing',
+                status: 'current',
+                verificationMethodId: 'did:1#z6Mks3',
+                activated: '2026-12-12T00:00:00.000Z'
+              }
+            ]
+          }
+        ],
+        policy,
+        new Date('2026-12-18T00:00:00Z')
+      )
+    ).toEqual([{ key: 'a:delete-key', since: '2026-12-12T00:00:00.000Z' }])
   })
 
   it('keeps the earliest time known for a subject, and drops the rest', () => {
@@ -139,9 +227,9 @@ describe('the due times', () => {
       dueTimes(
         { a: '2026-12-17T00:00:00Z', gone: '2026-12-01T00:00:00Z' },
         [
-          { name: 'a' },
-          { name: 'b', created: '2026-12-16T00:00:00Z' },
-          { name: 'c' }
+          { key: 'a' },
+          { key: 'b', since: '2026-12-16T00:00:00Z' },
+          { key: 'c' }
         ],
         now
       )
@@ -157,7 +245,7 @@ describe('the due times', () => {
     expect(oldestDue({}, now)).toBeUndefined()
     expect(
       oldestDue({ a: '2026-12-17T00:00:00Z', b: '2026-12-16T00:00:00Z' }, now)
-    ).toEqual({ name: 'b', seconds: 2 * 86400 })
+    ).toEqual({ key: 'b', seconds: 2 * 86400 })
   })
 })
 

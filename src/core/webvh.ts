@@ -11,6 +11,7 @@ import {
   SCID_PLACEHOLDER,
   signDataIntegrityProof,
   signerFromExternalKey,
+  updateDID,
   type DIDDoc,
   type DIDLog,
   type DIDLogEntry
@@ -123,13 +124,19 @@ export async function createGenesis(input: GenesisInput): Promise<Genesis> {
   }
 }
 
+/** What a log resolves to: its DID, current document and active update keys. */
+export interface ResolvedLog {
+  did: string
+  doc: DIDDoc
+  /** The Multikeys that may sign the next entry. */
+  updateKeys: string[]
+}
+
 /**
  * Resolve a log held in memory, verifying every entry, with no network.
  * Throws if the log does not verify or the DID is deactivated.
  */
-export async function resolveLog(
-  log: DIDLog
-): Promise<{ did: string; doc: DIDDoc }> {
+export async function resolveLog(log: DIDLog): Promise<ResolvedLog> {
   const { did, doc, meta } = await resolveDIDFromLog(log, { network: 'none' })
   if (meta.error !== undefined || doc === null) {
     throw new Error(
@@ -138,7 +145,52 @@ export async function resolveLog(
       }`
     )
   }
-  return { did, doc }
+  return { did, doc, updateKeys: [...meta.updateKeys] }
+}
+
+export interface AppendInput {
+  log: DIDLog
+  /** The complete next document; it must name the same DID. */
+  doc: DIDDoc
+  /** A key in the log's active `updateKeys`; it signs the entry. */
+  updateKey: ExternalEd25519Key
+  /** New `updateKeys` for the entry; the active ones stay if absent. */
+  updateKeys?: string[]
+  /**
+   * The entry's `versionTime`, to the second. A time not after the last
+   * entry's is moved to one second after it, since times must increase.
+   */
+  versionTime: Date
+}
+
+/**
+ * The log with one more entry: `doc` as the new state, and new `updateKeys`
+ * if given, signed by `updateKey` (when the update keys change, the old key
+ * signs the entry naming the new one). Built by the library's `updateDID`,
+ * whose resolver checks the result before it is returned.
+ */
+export async function appendEntry(input: AppendInput): Promise<DIDLog> {
+  const last = input.log.at(-1)
+  if (last === undefined) throw new Error('Cannot append to an empty log')
+  const after = new Date(new Date(last.versionTime).getTime() + 1000)
+  const versionTime =
+    input.versionTime.getTime() >= after.getTime() ? input.versionTime : after
+  const signer = signerFromExternalKey({
+    publicKeyMultibase: ed25519Multikey(input.updateKey.publicKey),
+    sign: ({ data }) => input.updateKey.sign(data)
+  })
+  const { log } = await updateDID({
+    log: input.log,
+    signer,
+    didDocument: input.doc,
+    // The document already lists its did:web twin; this keeps the library
+    // from warning that it does.
+    alsoKnownAsWeb: true,
+    updated: isoSeconds(versionTime),
+    ...(input.updateKeys !== undefined ? { updateKeys: input.updateKeys } : {})
+  })
+  await resolveLog(log)
+  return log
 }
 
 /**
