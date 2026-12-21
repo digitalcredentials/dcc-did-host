@@ -96,6 +96,26 @@ function crashOn<T extends object>(
   })
 }
 
+/** `target`, counting calls to `method`. */
+function countCalls<T extends object>(
+  target: T,
+  method: keyof T & string
+): { port: T; calls: () => number } {
+  let calls = 0
+  const port = new Proxy(target, {
+    get(object, property, receiver) {
+      const value = Reflect.get(object, property, receiver)
+      if (typeof value !== 'function') return value
+      if (property !== method) return value.bind(object)
+      return (...args: unknown[]) => {
+        calls += 1
+        return value.apply(object, args)
+      }
+    }
+  })
+  return { port, calls: () => calls }
+}
+
 describe('Reconciler', () => {
   let dir: string
   let keys: DirectoryKeys
@@ -286,8 +306,6 @@ describe('Reconciler', () => {
 
   describe('a run that dies is finished by the next', () => {
     const resumed: [string, () => Partial<Record<string, unknown>>][] = [
-      ['tagging the update key', () => ({ keys: crashOn(keys, 'tagKey') })],
-      ['tagging the signing key', () => ({ keys: crashOn(keys, 'tagKey', 2) })],
       ['putting the log', () => ({ files: crashOn(files, 'put') })],
       ['putting did.json', () => ({ files: crashOn(files, 'put', 2) })],
       ['invalidating', () => ({ cache: crashOn(cache, 'invalidate') })],
@@ -310,9 +328,19 @@ describe('Reconciler', () => {
         created: '2026-12-17T12:00:00Z'
       })
 
-      const result = await reconciler({ subjects: [subject('qa')] }).reconcile({
-        now: LATER
-      })
+      // The keys were tagged before the record was written; resuming never
+      // tags them again (the writer's IAM refuses a second dcc:did).
+      const tagged = (await keys.readIndex()).keys
+      expect(pending!.value.keys.map((key) => tagged[key.ref]!.did)).toEqual([
+        pending!.value.did,
+        pending!.value.did
+      ])
+      const counted = countCalls(keys, 'tagKey')
+      const result = await reconciler(
+        { subjects: [subject('qa')] },
+        { keys: counted.port }
+      ).reconcile({ now: LATER })
+      expect(counted.calls()).toBe(0)
       expect(result.subjects[0]).toMatchObject({
         action: 'resumed',
         did: pending!.value.did
@@ -332,8 +360,10 @@ describe('Reconciler', () => {
 
     it.each([
       ['signing the first entry', () => ({ keys: crashOn(keys, 'sign') })],
+      ['tagging the update key', () => ({ keys: crashOn(keys, 'tagKey') })],
+      ['tagging the signing key', () => ({ keys: crashOn(keys, 'tagKey', 2) })],
       [
-        'writing the key record',
+        'tagging both keys, before writing the key record',
         () => ({ keyRecord: crashOn(keyRecord, 'put') })
       ]
     ] as [string, () => Partial<Record<string, unknown>>][])(
@@ -354,6 +384,29 @@ describe('Reconciler', () => {
         await expectMinted('qa')
       }
     )
+
+    it('leaves the keys of a run that died between tagging and the record unused and untouched', async () => {
+      await expect(
+        reconciler(
+          { subjects: [subject('qa')] },
+          { keyRecord: crashOn(keyRecord, 'put') }
+        ).reconcile({ now: NOW })
+      ).rejects.toBeInstanceOf(ReconcileError)
+      const orphans = (await keys.readIndex()).keys
+      const orphanRefs = Object.keys(orphans)
+      expect(orphanRefs).toHaveLength(2)
+      const orphanDid = orphans[orphanRefs[0]!]!.did
+      expect(orphanDid).toMatch(/^did:webvh:/)
+      expect(orphans[orphanRefs[1]!]!.did).toBe(orphanDid)
+
+      await reconciler({ subjects: [subject('qa')] }).reconcile({ now: LATER })
+      const { did } = await expectMinted('qa')
+      expect(did).not.toBe(orphanDid)
+      const after = (await keys.readIndex()).keys
+      for (const ref of orphanRefs) expect(after[ref]).toEqual(orphans[ref])
+      expect(await keys.resolveAlias('qa')).not.toBeUndefined()
+      expect(orphanRefs).not.toContain(await keys.resolveAlias('qa'))
+    })
   })
 
   it('refuses to finish a mint after the host changed', async () => {

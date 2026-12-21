@@ -324,6 +324,24 @@ describe('KmsKeys calls', () => {
     )
   })
 
+  it('is refused a second DID tag, as the writer role is', async () => {
+    const keys = kmsKeys()
+    const key = await keys.createKey({ role: 'update' })
+    await keys.tagKey(key.ref, 'did:webvh:QmSCID:id.localhost:u:qa')
+    for (const did of [
+      'did:webvh:QmSCID:id.localhost:u:qa',
+      'did:webvh:QmOther:id.localhost:u:test'
+    ]) {
+      await expect(keys.tagKey(key.ref, did)).rejects.toMatchObject({
+        name: 'AccessDeniedException'
+      })
+    }
+    expect(fake.keys.get(key.ref)!.tags.get('dcc:did')).toBe(
+      'did:webvh:QmSCID:id.localhost:u:qa'
+    )
+    expect(fake.mock.commandCalls(TagResourceCommand)).toHaveLength(3)
+  })
+
   it('signs pure Ed25519 over the raw message', async () => {
     const keys = kmsKeys()
     const key = await keys.createKey({ role: 'update' })

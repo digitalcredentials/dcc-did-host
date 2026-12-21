@@ -38,7 +38,7 @@ export interface CreatedKey {
  * Managed Ed25519 keys. A did:webvh DID is known only once its update and
  * first signing key exist (its SCID hashes their public keys), so a key is
  * created first, tagged with its role (`dcc:role`) and any signer tag, and
- * named with its DID (`dcc:did`) by `tagKey` once the DID is known. Tags
+ * named with its DID (`dcc:did`) by `tagKey`, once, when the DID is known. Tags
  * and policies name the DID, never the hosted name.
  *
  * An alias is one lowercase segment (`^[a-z0-9][a-z0-9-]*$`, the subject's
@@ -50,8 +50,9 @@ export interface KeysPort {
   /** Create an Ed25519 update or signing key, tagged with its role. */
   createKey(request: CreateKeyRequest): Promise<CreatedKey>
   /**
-   * Tag `ref` with the DID it belongs to. Tagging it again with the same DID
-   * changes nothing.
+   * Tag `ref` with the DID it belongs to. A key is tagged once: callers never
+   * tag a key that already has a DID, and an adapter may refuse a second tag
+   * (the writer's IAM policy does in AWS; the local adapter does too).
    */
   tagKey(ref: string, did: string): Promise<void>
   /** The raw 32-byte Ed25519 public key of `ref`. */

@@ -477,6 +477,16 @@ export function fakeKms() {
     }
     visible('TagResource', KeyId)
     const key = find(KeyId)
+    // As the writer's IAM policy allows it once a key exists: `dcc:did`
+    // alone, on a key that carries `dcc:role` and names no DID yet.
+    if (
+      Tags.length !== 1 ||
+      Tags[0]!.TagKey !== 'dcc:did' ||
+      !key.tags.has('dcc:role') ||
+      key.tags.has('dcc:did')
+    ) {
+      throw accessDenied(`kms:TagResource on ${key.arn}`)
+    }
     for (const tag of Tags) key.tags.set(tag.TagKey, tag.TagValue)
     return {}
   })
