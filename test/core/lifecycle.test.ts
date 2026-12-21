@@ -485,6 +485,85 @@ describe('the key lifecycle', () => {
       )
     })
 
+    it('replaces a pending update key the log already trusts when it alone is marked', async () => {
+      await run([subject('qa')], T0)
+      const first = keyOf(await record('qa'), 'current', 'update')!
+      const marked = [
+        subject('qa', { compromised: [first.publicKeyMultibase!] })
+      ]
+      // The run dies once the log names the new update key, before the
+      // record says so.
+      const crashAfterLog: CachePort = {
+        invalidate: async () => {
+          throw new Error('crash before invalidating')
+        }
+      }
+      await expect(
+        run(marked, at(HOUR), { cache: crashAfterLog })
+      ).rejects.toBeInstanceOf(ReconcileError)
+      const second = keyOf(await record('qa'), 'pending', 'update')!
+      expect((await published('qa')).updateKeys).toEqual([
+        second.publicKeyMultibase
+      ])
+
+      // Runs never get here, since the old key's mark stays in the record
+      // and makes a replacement; a record that lost it (restored, or edited
+      // by hand) does, and only the new key is marked.
+      const [stored] = await keyRecord.list()
+      await keyRecord.put(
+        {
+          ...stored!.value,
+          keys: stored!.value.keys.map(({ compromised: _, ...key }) => key)
+        },
+        stored!.version
+      )
+      const before = cache.invalidated.length
+      const both = [
+        subject('qa', { compromised: [second.publicKeyMultibase!] })
+      ]
+      expect(await one(both, at(2 * HOUR))).toMatchObject({
+        action: 'updated',
+        steps: [
+          'compromise-marked',
+          'key-created',
+          'log-updated',
+          'deletion-scheduled'
+        ]
+      })
+      const entry = await record('qa')
+      const third = keyOf(entry, 'current', 'update')!
+      expect([first.ref, second.ref]).not.toContain(third.ref)
+      const log = await published('qa')
+      expect(log.log).toHaveLength(3)
+      expect(log.updateKeys).toEqual([third.publicKeyMultibase])
+      expect(log.log[2]!.proof![0]!.verificationMethod).toContain(
+        second.publicKeyMultibase
+      )
+      for (const old of [first, second]) {
+        expect(entry.keys.find((k) => k.ref === old.ref)).toMatchObject({
+          status: 'retired',
+          deletionScheduled: at(2 * HOUR).toISOString()
+        })
+      }
+      expect(entry.keys.find((k) => k.ref === second.ref)!.compromised).toBe(
+        at(2 * HOUR).toISOString()
+      )
+      // The log the dead run published is invalidated before the record
+      // catches up, and again once this run's entry is out.
+      expect(cache.invalidated.slice(before)).toEqual([
+        ['u/qa/did.jsonl', 'u/qa/did.json'],
+        ['u/qa/did.jsonl', 'u/qa/did.json']
+      ])
+      // The log can still be written: the next rotation is signed by the
+      // third key.
+      await one(both, at(ROTATE))
+      const rotated = await published('qa')
+      expect(rotated.log).toHaveLength(4)
+      expect(rotated.log[3]!.proof![0]!.verificationMethod).toContain(
+        third.publicKeyMultibase
+      )
+    })
+
     it('fails the subject for a mark that names no key of it', async () => {
       await run([subject('qa')], T0)
       const error = await run(

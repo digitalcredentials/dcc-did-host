@@ -38,7 +38,8 @@ import {
   resolveLog,
   serializeDocument,
   serializeLog,
-  type Genesis
+  type Genesis,
+  type ResolvedLog
 } from './webvh.js'
 
 /** The log's `ttl` and the read path's cache lifetime, in seconds. */
@@ -595,7 +596,7 @@ class SubjectRun {
 
   async run(): Promise<{ steps: LifecycleStep[]; written: string[] }> {
     let log = await this.#log()
-    await this.#decide()
+    await this.#decide(await resolveLog(log))
     log = await this.#converge(log)
     await this.#note(log)
     await this.#alias()
@@ -631,11 +632,32 @@ class SubjectRun {
   }
 
   /** Step 2: retirement, compromise marks and replacement keys, recorded. */
-  async #decide(): Promise<void> {
+  async #decide(resolved: ResolvedLog): Promise<void> {
     const subject = this.#subject
     const entry: KeyRecordEntry = structuredClone(this.#entry)
     const time = this.#time
     let changed = false
+
+    // A pending update key the log already trusts (a run died before
+    // recording it) is the one that signs next: make it current before any
+    // compromise mark is read, so a mark on it replaces it by an entry it
+    // signs, rather than deleting the only key the log accepts. As in step 4,
+    // the run that published that log may have died before invalidating.
+    const trusted = livePending(entry, 'update')
+    const trustedKey =
+      trusted === undefined ? undefined : recordedMultikey(trusted)
+    if (
+      trusted !== undefined &&
+      trustedKey !== undefined &&
+      resolved.updateKeys.includes(trustedKey)
+    ) {
+      promoteUpdateKey(entry, trusted, time)
+      await this.#context.cache.invalidate([
+        this.#location.logPath,
+        this.#location.documentPath
+      ])
+      changed = true
+    }
 
     if (subject.retired && entry.retired === undefined) {
       for (const key of entry.keys) {
@@ -841,7 +863,7 @@ class SubjectRun {
       }
     }
     throw new Error(
-      `the key record holds no usable update key among the log's updateKeys for ${this.#entry.did}`
+      `the key record holds no usable update key among the log's updateKeys for ${this.#entry.did}: each is unknown or deleted, so the log cannot be written again`
     )
   }
 
@@ -888,14 +910,7 @@ class SubjectRun {
         key.compromised === undefined &&
         resolved.updateKeys.includes(multikey)
       ) {
-        const old = onlyKey(entry, 'update', 'current')
-        if (old !== undefined) {
-          old.status = 'retired'
-          old.retired = time
-        }
-        key.status = 'current'
-        key.published = time
-        key.activated = time
+        promoteUpdateKey(entry, key, time)
         changed = true
       }
     }
@@ -956,6 +971,25 @@ class SubjectRun {
       this.#step('deletion-scheduled')
     }
   }
+}
+
+/**
+ * Make `key`, a pending update key the log now names in `updateKeys`, the
+ * current one; the update key it replaces is retired.
+ */
+function promoteUpdateKey(
+  entry: KeyRecordEntry,
+  key: KeyRecordKey,
+  time: string
+): void {
+  const old = onlyKey(entry, 'update', 'current')
+  if (old !== undefined) {
+    old.status = 'retired'
+    old.retired = time
+  }
+  key.status = 'current'
+  key.published = time
+  key.activated = time
 }
 
 /**
