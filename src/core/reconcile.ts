@@ -95,11 +95,13 @@ export class ReconcileError extends Error {
  * A subject missing from the file is never touched. A recorded DID on a
  * host other than the configured one fails its subject, loudly.
  *
- * Every step is idempotent and resumable. The key record is written as soon
- * as the DID is known, marked `minting`, before anything is published; a run
- * that dies after that is finished by the next. (A run that dies between
- * creating keys and writing the record leaves those keys unused, and the
- * next run mints with new ones.)
+ * Every step is idempotent and resumable. Once the DID is known, both new
+ * keys are tagged with it, then the key record is written, marked
+ * `minting`, before anything is published; a run that dies after that is
+ * finished by the next, which never tags those keys again (in AWS, the
+ * writer may tag a key with its DID only once). A run that dies before the
+ * record is written leaves its keys unused, and the next run mints with new
+ * ones.
  */
 export class Reconciler {
   readonly #options: ReconcilerOptions
@@ -209,18 +211,23 @@ export class Reconciler {
       created,
       minting: true
     }
+    // Tagged here, once, before the record exists: a resumed mint finds the
+    // keys already tagged and never tags them again.
+    await keys.tagKey(update.ref, genesis.did)
+    await keys.tagKey(signing.ref, genesis.did)
     const version = await keyRecord.put(entry, null)
     await this.#finishMint({ value: entry, version }, location, genesis)
     return genesis.did
   }
 
   /**
-   * Publish a minted DID and finish its record: tag its keys, put the log
-   * and `did.json`, invalidate both, point the signing alias at the key and
-   * clear `minting`. Each step may already have been done by a run that
-   * died; doing it again changes nothing. Both paths are invalidated even
-   * when nothing was written, since the run that wrote them may have died
-   * before invalidating.
+   * Publish a minted DID and finish its record: put the log and `did.json`,
+   * invalidate both, point the signing alias at the key and clear `minting`.
+   * Its keys were tagged before the record was written, so nothing here
+   * tags them. Each step may already have been done by a run that died;
+   * doing it again changes nothing. Both paths are invalidated even when
+   * nothing was written, since the run that wrote them may have died before
+   * invalidating.
    */
   async #finishMint(
     record: Versioned<KeyRecordEntry>,
@@ -229,11 +236,8 @@ export class Reconciler {
   ): Promise<void> {
     const { keys, cache, keyRecord } = this.#options
     const entry = record.value
-    const update = currentKey(entry, 'update')
     const signing = currentKey(entry, 'signing')
 
-    await keys.tagKey(update.ref, entry.did)
-    await keys.tagKey(signing.ref, entry.did)
     await this.#publish(entry, location, built)
     await cache.invalidate([location.logPath, location.documentPath])
     await keys.moveAlias(entry.subject, signing.ref)

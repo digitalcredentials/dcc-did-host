@@ -135,6 +135,23 @@ describe('DirectoryKeys on disk', () => {
     }
   })
 
+  it('refuses a second DID tag on a key, as IAM does in AWS', async () => {
+    const { dir, cleanup } = await tempDir()
+    try {
+      const keys = new DirectoryKeys(dir)
+      const key = await keys.createKey({ role: 'update' })
+      const did = 'did:webvh:QmSCID:id.localhost:u:qa'
+      await keys.tagKey(key.ref, did)
+      await expect(keys.tagKey(key.ref, did)).rejects.toThrow(/already tagged/)
+      await expect(
+        keys.tagKey(key.ref, 'did:webvh:QmOther:id.localhost:u:qa')
+      ).rejects.toThrow(/already tagged/)
+      expect((await keys.readIndex()).keys[key.ref]!.did).toBe(did)
+    } finally {
+      await cleanup()
+    }
+  })
+
   it('refuses an alias that is not one lowercase segment', async () => {
     const { dir, cleanup } = await tempDir()
     try {
