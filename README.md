@@ -34,7 +34,8 @@ rotation are still to come.
   - `KmsKeys`: Ed25519 KMS keys (`ECC_NIST_EDWARDS25519`), ref = key ARN,
     signing with `ED25519_SHA_512` over the raw message. Tags `dcc:role`
     (`update` or `signing`) and, for signing keys, `dcc:signer` at creation;
-    `dcc:did` once the DID is known. Aliases are the configured prefix
+    `dcc:did` once, when the DID is known (the writer's IAM refuses a
+    second). Aliases are the configured prefix
     (`alias/dcc-did-host/<env>/`) plus the subject's name. Deletion is
     `ScheduleKeyDeletion`, never disable. Each key is made with its key
     policy (`key-policy.ts`), naming principals, never tags: the account
