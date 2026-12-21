@@ -34,7 +34,8 @@ is still to come.
   - `KmsKeys`: Ed25519 KMS keys (`ECC_NIST_EDWARDS25519`), ref = key ARN,
     signing with `ED25519_SHA_512` over the raw message. Tags `dcc:role`
     (`update` or `signing`) and, for signing keys, `dcc:signer` at creation;
-    `dcc:did` once the DID is known. Aliases are the configured prefix
+    `dcc:did` once, when the DID is known (the writer's IAM refuses a
+    second). Aliases are the configured prefix
     (`alias/dcc-did-host/<env>/`) plus the subject's name. Deletion is
     `ScheduleKeyDeletion`, never disable. Each key is made with its key
     policy (`key-policy.ts`), naming principals, never tags: the account
@@ -117,16 +118,19 @@ For every subject in the subjects file with no DID yet, `reconcile`:
    `portable: true`, the update key as its only `updateKeys`, the signing key
    as an `assertionMethod` Multikey, the did:web twin in `alsoKnownAs`,
    `ttl` 300, no witnesses and no pre-rotation;
-3. records the DID and its keys in the key record, marked `minting`;
-4. tags both keys with the DID, publishes `u/<name>/did.jsonl` and the
-   did:web document derived from it, `u/<name>/did.json`, and invalidates
-   both paths;
+3. tags both keys with the DID, once (in AWS, the writer may set a key's
+   `dcc:did` only once), and records the DID and its keys in the key
+   record, marked `minting`;
+4. publishes `u/<name>/did.jsonl` and the did:web document derived from it,
+   `u/<name>/did.json`, and invalidates both paths;
 5. points the subject's signing alias (named after the subject) at the
    signing key, and clears the `minting` mark.
 
 The DIDs are `did:webvh:<SCID>:<host>:u:<name>` and `did:web:<host>:u:<name>`
-(a port's colon is written `%3A`). A run that dies after step 3 is finished
-by the next one; every step is safe to repeat. A subject missing from the
+(a port's colon is written `%3A`). A run that dies after the key record is
+written is finished by the next one, which repeats steps 4 and 5 safely and
+never tags the keys again; a run that dies before it leaves its keys unused,
+and the next run mints with new ones. A subject missing from the
 file is never touched, and a name the key record already holds is never
 minted again. A retired subject that never had a DID gets none.
 

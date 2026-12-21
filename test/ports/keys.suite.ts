@@ -117,9 +117,8 @@ export function keysSuite(
       expect(refused.meta.error).toBeDefined()
     })
 
-    it('tags a key with its DID, and again with no change', async () => {
+    it('tags a key with its DID', async () => {
       const key = await keys.createKey({ role: 'update' })
-      await keys.tagKey(key.ref, QA_DID)
       await keys.tagKey(key.ref, QA_DID)
       expect(await keys.getPublicKey(key.ref)).toEqual(key.publicKey)
     })
