@@ -16,7 +16,7 @@ import { Reconciler } from '../core/reconcile.js'
 import { putResponse } from './custom-resource.js'
 import { createHandler, type WriterAws } from './handler.js'
 import { createLogger } from './logger.js'
-import { readSettings, type Settings } from './settings.js'
+import { lifecycleSettings, readSettings, type Settings } from './settings.js'
 import { readSubjectsFile } from './subjects-file.js'
 
 /**
@@ -87,7 +87,8 @@ function aws(settings: Settings): WriterAws {
           client: new CloudFrontClient({}),
           distributionId
         }),
-        keyRecord
+        keyRecord,
+        lifecycle: lifecycleSettings(settings)
       })
     }
   }

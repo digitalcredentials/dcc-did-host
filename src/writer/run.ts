@@ -2,16 +2,19 @@ import type { KeyRecordPort } from '../core/ports.js'
 import type { ReconcileResult } from '../core/reconcile.js'
 import { ReconcileError } from '../core/reconcile.js'
 import type { SubjectsFile } from '../core/subjects.js'
+import { lifecyclePolicy } from '../core/lifecycle.js'
+import { DEFAULT_TTL_SECONDS } from '../core/reconcile.js'
 import {
   dueTimes,
   oldestDue,
   OVERDUE_AFTER_SECONDS,
-  pendingMints,
+  parseDueKey,
+  pendingWork,
   sameDueTimes
 } from './due.js'
 import { describeError, type Logger } from './logger.js'
 import type { DueTimesPort, LeasePort } from './ports.js'
-import type { Settings } from './settings.js'
+import { lifecycleSettings, type Settings } from './settings.js'
 
 /** What `run` needs from the core, so tests can stand in for it. */
 export interface ReconcilerLike {
@@ -93,9 +96,11 @@ export const MIN_RUN_MS = 120_000
  *   and a deploy never reports success for work that was not done; it fails
  *   if the lease is still held when too little time is left to run.
  *
- * Afterwards it records which mints are still due, and logs
- * `ROTATION_OVERDUE` for the oldest when it is over a day late, which P5's
- * metric filter counts. A failed run throws after the lease is released.
+ * Afterwards it records which work is still due (mints, retirements,
+ * compromises, rotations, alias moves, deletions and removals), and logs
+ * `ROTATION_OVERDUE` for the oldest when it is over a day late, which the
+ * platform's metric filter counts. A failed run throws after the lease is
+ * released.
  */
 export async function runReconcile(
   deps: RunDeps,
@@ -200,10 +205,11 @@ function actions(result: ReconcileResult): Record<string, number> {
 }
 
 /**
- * Record which mints are still due after a run. After a failed run, a
- * subject with no finished key-record entry is due, since the time it was
- * first seen so (or its record's `created`); after a good run none is.
- * Failing to record this never fails the run it follows.
+ * Record which work is still due after a run. After a failed run, it is what
+ * the lifecycle rules say is due for each subject of the file, since the
+ * time the key record says it fell due, or else since it was first seen so;
+ * after a good run nothing is. Failing to record this never fails the run it
+ * follows.
  */
 async function trackDue(
   deps: RunDeps,
@@ -214,9 +220,14 @@ async function trackDue(
     const now = deps.now()
     const previous = await deps.dueTimes.read()
     const pending = failed
-      ? pendingMints(
+      ? pendingWork(
           subjects,
-          (await deps.keyRecord.list()).map((entry) => entry.value)
+          (await deps.keyRecord.list()).map((entry) => entry.value),
+          lifecyclePolicy(
+            lifecycleSettings(deps.settings),
+            DEFAULT_TTL_SECONDS
+          ),
+          now
         )
       : []
     const next = dueTimes(previous, pending, now)
@@ -224,8 +235,7 @@ async function trackDue(
     const oldest = oldestDue(next, now)
     if (oldest !== undefined && oldest.seconds > OVERDUE_AFTER_SECONDS) {
       deps.log.error('ROTATION_OVERDUE', {
-        action: 'mint',
-        subject: oldest.name,
+        ...parseDueKey(oldest.key),
         dueSeconds: oldest.seconds,
         overdueSeconds: oldest.seconds - OVERDUE_AFTER_SECONDS
       })

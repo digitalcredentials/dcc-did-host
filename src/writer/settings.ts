@@ -1,4 +1,5 @@
 import { assertHost } from '../core/dids.js'
+import type { LifecyclePolicy, Retention } from '../core/lifecycle.js'
 import { SUBJECT_NAME_PATTERN } from '../core/subjects.js'
 import { assertSameAccount, parseRoleArn } from '../adapters/aws/key-policy.js'
 
@@ -25,8 +26,7 @@ export const SETTING_NAMES = [
 
 export type SettingName = (typeof SETTING_NAMES)[number]
 
-/** How long an old key's public half stays in a log: a number of days, or for ever. */
-export type Retention = number | 'forever'
+export type { Retention }
 
 export interface Settings {
   environment: string
@@ -247,4 +247,14 @@ function parseRetention(value: string): Retention {
     throw new Error('must be a positive whole number or forever')
   }
   return Number(value)
+}
+
+/** The lifecycle settings the deploy sets; the rest take the core's defaults. */
+export function lifecycleSettings(
+  settings: Settings
+): Pick<LifecyclePolicy, 'rotationDays' | 'retentionDays'> {
+  return {
+    rotationDays: settings.rotationDays,
+    retentionDays: settings.oldKeyRetentionDays
+  }
 }

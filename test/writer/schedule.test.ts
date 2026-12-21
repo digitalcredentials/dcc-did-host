@@ -161,6 +161,38 @@ describe('the hourly schedule', () => {
       expect(overdue).toMatchObject({ subject: 'qa' })
     })
 
+    it('logs an overdue rotation by the time the key record says it fell due', async () => {
+      const s = failing()
+      // Minted 9 days ago with 7-day rotation: due 2 days ago.
+      for (const name of ['qa', 'test']) {
+        await s.aws.keyRecord.put(
+          {
+            did: `did:webvh:abc:id.test.dccommons.org:u:${name}`,
+            subject: name,
+            created: new Date(NOW.getTime() - 9 * 86400_000).toISOString(),
+            keys: [
+              {
+                ref: `s-${name}`,
+                role: 'signing',
+                status: 'current',
+                verificationMethodId: `did:webvh:abc:id.test.dccommons.org:u:${name}#z6Mk${name}`
+              }
+            ]
+          },
+          null
+        )
+      }
+      await expect(s.handler(scheduleEvent, context())).rejects.toThrow()
+      expect(Object.keys(s.due.since)).toEqual(['qa:rotate', 'test:rotate'])
+      const overdue = s.lines().find((l) => l.event === 'ROTATION_OVERDUE')
+      expect(overdue).toMatchObject({
+        subject: 'qa',
+        action: 'rotate',
+        dueSeconds: 2 * 86400,
+        overdueSeconds: 86400
+      })
+    })
+
     it('forgets a subject once a run reconciles it', async () => {
       const s = failing()
       await expect(s.handler(scheduleEvent, context())).rejects.toThrow()

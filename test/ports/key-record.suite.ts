@@ -74,6 +74,54 @@ export function keyRecordSuite(
       expect((await record.get(signingOnly.did))?.value).toEqual(signingOnly)
     })
 
+    it('keeps every lifecycle field of an entry and its keys', async () => {
+      const lived: KeyRecordEntry = {
+        did: QA_DID,
+        subject: 'qa',
+        created: '2026-01-05T00:00:00Z',
+        retired: '2026-03-01T00:00:00.000Z',
+        keys: [
+          {
+            ref: 'update-1',
+            role: 'update',
+            status: 'retired',
+            publicKeyMultibase: 'z6MkUpdate1',
+            retired: '2026-02-01T00:00:00.000Z',
+            compromised: '2026-02-01T00:00:00.000Z',
+            deletionScheduled: '2026-02-01T00:00:00.000Z'
+          },
+          {
+            ref: 'update-2',
+            role: 'update',
+            status: 'current',
+            publicKeyMultibase: 'z6MkUpdate2',
+            published: '2026-02-01T00:00:00.000Z',
+            activated: '2026-02-01T00:00:00.000Z'
+          },
+          {
+            ref: 'signing-1',
+            role: 'signing',
+            verificationMethodId: `${QA_DID}#z6MkSigning1`,
+            status: 'retired',
+            retired: '2026-01-12T01:00:00.000Z',
+            deletionScheduled: '2026-01-13T01:00:00.000Z',
+            removed: '2026-02-11T01:00:00.000Z'
+          },
+          {
+            ref: 'signing-2',
+            role: 'signing',
+            verificationMethodId: `${QA_DID}#z6MkSigning2`,
+            status: 'pending',
+            publicKeyMultibase: 'z6MkSigning2',
+            published: '2026-01-12T00:00:00.000Z'
+          }
+        ]
+      }
+      await record.put(lived, null)
+      expect((await record.get(QA_DID))?.value).toEqual(lived)
+      expect((await fixture.reopen().get(QA_DID))?.value).toEqual(lived)
+    })
+
     it('refuses to create an entry that already exists', async () => {
       await record.put(qa, null)
       await expect(record.put(qa, null)).rejects.toBeInstanceOf(

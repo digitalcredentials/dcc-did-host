@@ -1,67 +1,98 @@
+import {
+  dueWork,
+  type DueAction,
+  type LifecyclePolicy
+} from '../core/lifecycle.js'
 import type { KeyRecordEntry } from '../core/ports.js'
 import type { SubjectsFile } from '../core/subjects.js'
 import type { DueSince } from './ports.js'
 
-/** A due action this much behind is logged as `ROTATION_OVERDUE`. */
+/** Due work this much behind is logged as `ROTATION_OVERDUE`. */
 export const OVERDUE_AFTER_SECONDS = 24 * 60 * 60
 
+/** One piece of due work, keyed for the due-times row. */
+export interface PendingWork {
+  /** `<subject>` for a mint (as rows written before rotation existed), else `<subject>:<action>`. */
+  key: string
+  /** Since when it has been due, when the key record says. */
+  since?: string
+}
+
+/** The due-times key of a subject's due `action`. */
+export function dueKey(subject: string, action: DueAction): string {
+  return action === 'mint' ? subject : `${subject}:${action}`
+}
+
+/** The subject and action a due-times key names. */
+export function parseDueKey(key: string): {
+  subject: string
+  action: DueAction
+} {
+  const [subject = key, action = 'mint'] = key.split(':')
+  return { subject, action: action as DueAction }
+}
+
 /**
- * The subjects whose mint is due and not done: not retired, with no
- * key-record entry, or an entry still marked `minting`. (Rotation is due
- * work too, but it comes later; this is minting only.) `created` is the time
- * a started mint began, when the record has one.
+ * The work due and not done for every subject of the file at `now`, by the
+ * lifecycle rules (`dueWork`): mints, retirements, compromises, rotations,
+ * alias moves, deletions and removals. Work still waiting out a delay is not
+ * due.
  */
-export function pendingMints(
+export function pendingWork(
   subjects: SubjectsFile,
-  entries: readonly KeyRecordEntry[]
-): { name: string; created?: string }[] {
-  const pending: { name: string; created?: string }[] = []
+  entries: readonly KeyRecordEntry[],
+  policy: LifecyclePolicy,
+  now: Date
+): PendingWork[] {
+  const pending: PendingWork[] = []
   for (const subject of subjects.subjects) {
-    if (subject.retired) continue
     const held = entries.filter((entry) => entry.subject === subject.name)
-    if (held.length === 0) {
-      pending.push({ name: subject.name })
-    } else if (held.some((entry) => entry.minting !== undefined)) {
-      const created = held.find((entry) => entry.minting)?.created
-      pending.push({ name: subject.name, ...(created ? { created } : {}) })
+    for (const work of dueWork(subject, held, policy, now)) {
+      const key = dueKey(subject.name, work.action)
+      if (pending.some((p) => p.key === key)) continue
+      pending.push({ key, ...(work.since ? { since: work.since } : {}) })
     }
   }
   return pending
 }
 
 /**
- * The due times after a run: each pending subject keeps the earliest time
- * known for it (the stored one, or its record's `created`), or `now` the
- * first time it is seen; subjects no longer pending are dropped.
+ * The due times after a run: each pending piece of work keeps the earliest
+ * time known for it (the stored one, or the time the record says it fell
+ * due), or `now` the first time it is seen; work no longer pending is
+ * dropped.
  */
 export function dueTimes(
   previous: DueSince,
-  pending: readonly { name: string; created?: string }[],
+  pending: readonly PendingWork[],
   now: Date
 ): DueSince {
   const next: Record<string, string> = {}
-  for (const { name, created } of pending) {
-    const known = [previous[name], created].filter(
+  for (const { key, since } of pending) {
+    const known = [previous[key], since].filter(
       (time): time is string => time !== undefined
     )
-    next[name] = known.length > 0 ? known.sort()[0]! : now.toISOString()
+    next[key] =
+      known.length > 0
+        ? known.sort((a, b) => Date.parse(a) - Date.parse(b))[0]!
+        : now.toISOString()
   }
   return next
 }
 
-/** The longest-due subject and how long it has been due, in whole seconds. */
+/** The longest-due work and how long it has been due, in whole seconds. */
 export function oldestDue(
   since: DueSince,
   now: Date
-): { name: string; seconds: number } | undefined {
-  let oldest: { name: string; seconds: number } | undefined
-  for (const [name, time] of Object.entries(since)) {
+): { key: string; seconds: number } | undefined {
+  let oldest: { key: string; seconds: number } | undefined
+  for (const [key, time] of Object.entries(since)) {
     const seconds = Math.max(
       0,
       Math.floor((now.getTime() - new Date(time).getTime()) / 1000)
     )
     if (oldest === undefined || seconds > oldest.seconds) {
-      oldest = { name, seconds }
+      oldest = { key, seconds }
     }
   }
   return oldest
