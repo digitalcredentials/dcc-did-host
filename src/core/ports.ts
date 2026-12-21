@@ -21,11 +21,10 @@ export type KeyRole = 'update' | 'signing'
 export interface CreateKeyRequest {
   role: KeyRole
   /**
-   * The DID the key belongs to. Adapters tag the key with it (`dcc:did`)
-   * and with its role (`dcc:role`); tags and policies name the DID, never
-   * the hosted name.
+   * Signing keys: the subject's signer tag, which names the signer role
+   * that may sign with the key. Adapters tag the key with it.
    */
-  did: string
+  signerTag?: string
 }
 
 export interface CreatedKey {
@@ -35,9 +34,27 @@ export interface CreatedKey {
   publicKey: Uint8Array
 }
 
+/**
+ * Managed Ed25519 keys. A did:webvh DID is known only once its update and
+ * first signing key exist (its SCID hashes their public keys), so a key is
+ * created first, tagged with its role (`dcc:role`) and any signer tag, and
+ * named with its DID (`dcc:did`) by `tagKey`, once, when the DID is known. Tags
+ * and policies name the DID, never the hosted name.
+ *
+ * An alias is one lowercase segment (`^[a-z0-9][a-z0-9-]*$`, the subject's
+ * name); each adapter maps it into its own namespace, such as
+ * `alias/dcc-did-host/<env>/<alias>` in KMS. Signers find a DID's current
+ * signing key through it.
+ */
 export interface KeysPort {
-  /** Create an Ed25519 update or signing key, tagged with its role and DID. */
+  /** Create an Ed25519 update or signing key, tagged with its role. */
   createKey(request: CreateKeyRequest): Promise<CreatedKey>
+  /**
+   * Tag `ref` with the DID it belongs to. A key is tagged once: callers never
+   * tag a key that already has a DID, and an adapter may refuse a second tag
+   * (the writer's IAM policy does in AWS; the local adapter does too).
+   */
+  tagKey(ref: string, did: string): Promise<void>
   /** The raw 32-byte Ed25519 public key of `ref`. */
   getPublicKey(ref: string): Promise<Uint8Array>
   /**
@@ -47,7 +64,12 @@ export interface KeysPort {
   sign(ref: string, message: Uint8Array): Promise<Uint8Array>
   /** Point `alias` at `ref`, creating the alias if it does not exist. */
   moveAlias(alias: string, ref: string): Promise<void>
-  /** Schedule `ref`'s private key for deletion. */
+  /** The key `alias` points at, or `undefined` if there is no such alias. */
+  resolveAlias(alias: string): Promise<string | undefined>
+  /**
+   * Schedule `ref`'s private key for deletion. From then on it no longer
+   * signs. Scheduling it again changes nothing.
+   */
   scheduleDeletion(ref: string): Promise<void>
 }
 
@@ -113,6 +135,19 @@ export interface KeyRecordEntry {
    */
   subject: string
   keys: KeyRecordKey[]
+  /**
+   * For a DID whose log this service writes: the first log entry's
+   * `versionTime`. With the keys, it is all it takes to build that entry
+   * again with the same DID, so a mint that died, or a log lost from the
+   * read path, can be published again.
+   */
+  created?: string
+  /**
+   * Present while the DID is being minted: its keys exist and the DID is
+   * known, but the log may not be published yet. `reconcile` finishes the
+   * mint and removes it.
+   */
+  minting?: true
 }
 
 export interface KeyRecordPort {
