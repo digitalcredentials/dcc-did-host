@@ -16,7 +16,7 @@ import { ReconcileError, Reconciler } from '../core/reconcile.js'
 import { parseSubjectsFile } from '../core/subjects.js'
 
 export const USAGE = `Usage: npm run reconcile -- --subjects <file> --out <dir> --keys <dir> --host <host>
-         [--rotation-days <days>] [--retention-tenant <days|forever>] [--retention-registry <days|forever>]
+         [--rotation-days <days>] [--retention-tenant <days|forever>]
 
 Bring every subject in the subjects file to what it asks for, with no AWS:
 mint subjects with no DID yet, rotate signing keys on schedule, and act on
@@ -26,8 +26,8 @@ compromised and retired subjects.
   --keys <dir>                   local keys and the key record (key-record.json); private, never serve it
   --host <host>                  the host DIDs are minted under, such as id.localhost or id.localhost:8787
   --rotation-days <days>         days a scheduled signing key is used before it is replaced (default ${DEFAULT_ROTATION_DAYS})
-  --retention-tenant <days>      days a tenant's retired public key stays listed, or forever (default forever)
-  --retention-registry <days>    the same for registry subjects (default forever)
+  --retention-tenant <days>      days a tenant's retired public key stays listed, or forever (default forever);
+                                 registry subjects keep theirs for ever
 
 Running it again changes nothing that is already done or not yet due.`
 
@@ -57,7 +57,6 @@ export async function runReconcileCli(
         host: { type: 'string' },
         'rotation-days': { type: 'string' },
         'retention-tenant': { type: 'string' },
-        'retention-registry': { type: 'string' },
         help: { type: 'boolean', short: 'h' }
       },
       strict: true,
@@ -130,7 +129,6 @@ export async function runReconcileCli(
 function lifecycleFrom(values: {
   'rotation-days'?: string | undefined
   'retention-tenant'?: string | undefined
-  'retention-registry'?: string | undefined
 }): Partial<LifecyclePolicy> {
   const days = (flag: string, value: string, or = ''): number => {
     if (!/^[1-9][0-9]*$/.test(value)) {
@@ -149,7 +147,7 @@ function lifecycleFrom(values: {
       : {}),
     retentionDays: {
       tenant: retention('retention-tenant', values['retention-tenant']),
-      registry: retention('retention-registry', values['retention-registry'])
+      registry: 'forever'
     }
   }
 }

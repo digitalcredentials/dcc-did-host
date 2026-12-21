@@ -97,8 +97,8 @@ files to another, so the service is usable outside DCC and without AWS (see
 | `compromised` | no       | Keys suspected compromised: verification-method ids or Multikeys (below).                 |
 | `retired`     | no       | `true`: the subject is retired; its signing key is deleted, its log kept and served.      |
 
-- `kind` sets how long old public keys stay listed
-  (`OLD_KEY_RETENTION_DAYS_TENANT` or `OLD_KEY_RETENTION_DAYS_REGISTRY`).
+- `kind` sets how long old public keys stay listed: a tenant's for
+  `OLD_KEY_RETENTION_DAYS_TENANT`, a registry DID's for ever.
 - `rotate: scheduled` subjects (tenants, registry branches, DCC's own DIDs)
   get a new signing key every `ROTATION_DAYS`; `on-demand` subjects (registry
   roots) only when a key is marked compromised. Update keys are replaced only
@@ -320,8 +320,9 @@ secrets or email addresses, and errors by name and message only.
 parameter that holds the distribution's id, which the writer reads when it
 reconciles), `KMS_ALIAS_PREFIX`, `WRITER_ROLE_ARN`, `SIGNER_ROLES` (JSON,
 each signer tag to its role ARN), `ROTATION_DAYS`,
-`OLD_KEY_RETENTION_DAYS_TENANT`, `OLD_KEY_RETENTION_DAYS_REGISTRY` (a whole
-number or `forever`), `BUILD_REPO` and `BUILD_SHA`. A missing or invalid one
+`OLD_KEY_RETENTION_DAYS_TENANT` (a whole number or `forever`),
+`OLD_KEY_RETENTION_DAYS_REGISTRY` (`forever` only: registry DIDs keep old
+public keys in every environment), `BUILD_REPO` and `BUILD_SHA`. A missing or invalid one
 never crashes start-up: `/health/ready` names it, and a reconcile fails
 naming it.
 
@@ -351,8 +352,9 @@ key lifecycle, and keeping the published files right.
   `id.localhost:8787`.
 - `--rotation-days`: days a `scheduled` signing key is used before it is
   replaced; 90 if left out.
-- `--retention-tenant`, `--retention-registry`: days a retired public key
-  stays listed, or `forever` (the default).
+- `--retention-tenant`: days a tenant's retired public key stays listed, or
+  `forever` (the default). Registry subjects keep theirs for ever; that is
+  not a setting.
 
 Each line of output names what happened to a subject (`minted`, `resumed`,
 `republished`, `updated`, `unchanged` or `not-minted`), its did:webvh DID and

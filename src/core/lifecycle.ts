@@ -1,5 +1,5 @@
 import type { KeyRecordEntry, KeyRecordKey } from './ports.js'
-import type { Subject, SubjectKind } from './subjects.js'
+import type { Subject } from './subjects.js'
 
 /**
  * The key lifecycle's rules, as pure functions of the subjects file, the key
@@ -31,11 +31,21 @@ import type { Subject, SubjectKind } from './subjects.js'
 /** How long an old public key stays listed: a number of days, or for ever. */
 export type Retention = number | 'forever'
 
+/**
+ * Retention by subject kind. Registry DIDs keep every old public key for
+ * ever in every environment, so what the registry signed always verifies;
+ * only tenants' retention is a setting.
+ */
+export interface RetentionDays {
+  tenant: Retention
+  registry: 'forever'
+}
+
 export interface LifecyclePolicy {
   /** Days a `scheduled` subject's signing key is current before it is replaced. */
   rotationDays: number
   /** Days a retired signing key's public key stays listed, by subject kind. */
-  retentionDays: Readonly<Record<SubjectKind, Retention>>
+  retentionDays: Readonly<RetentionDays>
   /** Seconds from publishing a new signing key to moving the alias to it. */
   aliasDelaySeconds: number
   /** Seconds from retiring a signing key on rotation to deleting its private key. */

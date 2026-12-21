@@ -1,5 +1,9 @@
 import { assertHost } from '../core/dids.js'
-import type { LifecyclePolicy, Retention } from '../core/lifecycle.js'
+import type {
+  LifecyclePolicy,
+  Retention,
+  RetentionDays
+} from '../core/lifecycle.js'
 import { SUBJECT_NAME_PATTERN } from '../core/subjects.js'
 import { assertSameAccount, parseRoleArn } from '../adapters/aws/key-policy.js'
 
@@ -42,7 +46,7 @@ export interface Settings {
   /** Each signer tag's role. */
   signerRoles: Readonly<Record<string, string>>
   rotationDays: number
-  oldKeyRetentionDays: { tenant: Retention; registry: Retention }
+  oldKeyRetentionDays: RetentionDays
   build: { repo: string; sha: string }
 }
 
@@ -159,7 +163,7 @@ export function readSettings(
   const retentionTenant = take('OLD_KEY_RETENTION_DAYS_TENANT', parseRetention)
   const retentionRegistry = take(
     'OLD_KEY_RETENTION_DAYS_REGISTRY',
-    parseRetention
+    parseRegistryRetention
   )
   const buildRepo = take('BUILD_REPO', (v) => v)
   const buildSha = take('BUILD_SHA', (v) =>
@@ -239,6 +243,14 @@ function parseDays(value: string): number {
     throw new Error('must be a positive whole number')
   }
   return Number(value)
+}
+
+/** Registry DIDs keep old public keys for ever, in every environment. */
+function parseRegistryRetention(value: string): 'forever' {
+  if (value !== 'forever') {
+    throw new Error('must be forever: registry DIDs keep old public keys')
+  }
+  return value
 }
 
 function parseRetention(value: string): Retention {

@@ -96,6 +96,8 @@ describe('settings', () => {
     ['ROTATION_DAYS', '1.5'],
     ['OLD_KEY_RETENTION_DAYS_TENANT', 'never'],
     ['OLD_KEY_RETENTION_DAYS_REGISTRY', '-1'],
+    // Registry DIDs keep old public keys for ever in every environment.
+    ['OLD_KEY_RETENTION_DAYS_REGISTRY', '30'],
     ['BUILD_SHA', 'abc123']
   ])('refuses %s = %s', (name, value) => {
     const result = readSettings({ ...ENV, [name]: value })

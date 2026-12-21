@@ -180,6 +180,10 @@ describe('npm run reconcile', () => {
       expect(code).toBe(2)
       expect(stderr.join('\n')).toMatch(/must be a positive whole number/)
     }
+    // Registry DIDs keep old public keys for ever: there is no such option.
+    const registry = await run(...args(), '--retention-registry', '30')
+    expect(registry.code).toBe(2)
+    expect(registry.stderr.join('\n')).toMatch(/retention-registry/)
   })
 
   /**
