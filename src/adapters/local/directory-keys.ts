@@ -80,7 +80,14 @@ export class DirectoryKeys implements KeysPort {
   async tagKey(ref: string, did: string): Promise<void> {
     if (did.length === 0) throw new Error('Cannot tag a key with an empty DID')
     await this.#update((index) => {
-      requireKey(index, ref).did = did
+      const info = requireKey(index, ref)
+      // As the writer's IAM policy does in AWS: a key's DID is set once.
+      if (info.did !== undefined) {
+        throw new Error(
+          `Key ${JSON.stringify(ref)} is already tagged with ${info.did}`
+        )
+      }
+      info.did = did
     })
   }
 
